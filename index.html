@@ -23,7 +23,7 @@
   <section class="now" id="now" aria-live="polite">
     <div class="now-meta" id="nowMeta">Адреса не вказана</div>
     <div class="now-state" id="nowState">Графік ще не заповнено</div>
-    <div class="now-next" id="nowNext">Познач години без світла нижче або встав графік текстом.</div>
+    <div class="now-next" id="nowNext">Вибери свою чергу нижче.</div>
     <div class="timeline" id="timeline" aria-hidden="true"></div>
     <div class="timeline-scale" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
   </section>
@@ -41,7 +41,7 @@
     <div class="btns">
       <button class="btn primary" id="openDtek" type="button">Відкрити ДТЕК і скопіювати адресу</button>
     </div>
-    <p class="hint">Адресу вставиш на сайті ДТЕК одним натиском, там же подивишся свою чергу. Усе зберігається лише в цьому браузері.</p>
+    <p class="hint">Свою чергу один раз подивись на сайті ДТЕК (адреса вставиться одним натиском) і вибери тут. Адреса зберігається лише в цьому браузері.</p>
   </section>
 
   <section class="card">
@@ -50,6 +50,7 @@
       <span class="queue-badge" id="queueBadge"></span>
     </div>
     <div class="days" id="days" role="tablist"></div>
+    <div class="source" id="source"></div>
     <div class="grid" id="grid"></div>
     <div class="legend">
       <span><i class="sw on"></i>Світло є</span>
@@ -62,7 +63,7 @@
       <button class="btn" id="copyPrev" type="button">Як попередній день</button>
       <button class="btn ghost" id="clearDay" type="button">Очистити</button>
     </div>
-    <p class="hint">Натисни на півгодини, щоб змінити стан: світло → відключення → можливе. Проведи пальцем, щоб позначити кілька поспіль.</p>
+    <p class="hint">Графік ДТЕК підтягується сам. Якщо треба поправити, натисни на півгодини (світло → відключення → можливе) або проведи пальцем по кількох.</p>
   </section>
 
   <section class="card">
@@ -90,7 +91,7 @@
       <button class="btn" id="importBtn" type="button">Відновити з копії</button>
       <input type="file" id="importFile" accept="application/json" hidden>
     </div>
-    <p class="hint">Сайт ДТЕК не дозволяє стороннім сторінкам читати свої дані, тому графік вносиш сам: вручну або вставкою тексту.</p>
+    <p class="hint">Графік черг раз на ~20 хвилин забирає з сайту ДТЕК GitHub Actions. Якщо ДТЕК змінить сайт або заблокує запити, графік можна внести вручну чи вставкою тексту.</p>
   </section>
 
   <footer class="foot">Неофіційний застосунок, не пов'язаний із ДТЕК.</footer>

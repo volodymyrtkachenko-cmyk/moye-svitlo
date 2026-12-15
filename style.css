@@ -74,6 +74,9 @@ textarea{resize:vertical;font-variant-numeric:tabular-nums}
 .slot.cur{box-shadow:inset 0 0 0 2px var(--text)}
 @media (min-width:560px){.grid{grid-template-columns:repeat(6,1fr)}}
 
+.source{font-size:13px;color:var(--muted);margin:0 0 10px}
+.source.live{color:var(--on)}
+.source.warn{color:var(--maybe)}
 .legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--muted);margin-top:12px}
 .sw{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
 .sw.on{background:var(--on)}.sw.off{background:var(--off)}.sw.maybe{background:var(--maybe)}

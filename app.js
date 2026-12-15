@@ -26,8 +26,14 @@
   const dayOffset = (off) => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + off); return d; };
   const qk = () => st.queue || '_';
   const bucket = () => (st.sched[qk()] ||= {});
-  const getDay = (key) => bucket()[key] || null;
-  const ensureDay = (key) => (bucket()[key] ||= Array(SLOTS).fill(0));
+  // Графік ДТЕК, який раз на ~20 хв оновлює GitHub Actions (data/schedule.json)
+  const AUTO_KEY = KEY + '-auto';
+  let auto = null;
+  try { auto = JSON.parse(localStorage.getItem(AUTO_KEY) || 'null'); } catch { auto = null; }
+  const autoDay = (key) => (st.queue && auto?.days?.[key]?.[st.queue]) || null;
+  const manualDay = (key) => bucket()[key] || null;
+  const getDay = (key) => manualDay(key) || autoDay(key);
+  const ensureDay = (key) => (bucket()[key] ||= (autoDay(key) || Array(SLOTS).fill(0)).slice());
 
   // прибрати дні, старші за вчора
   (function cleanup() {
@@ -164,10 +170,10 @@
     bucket()[dateKey(dayOffset(sel))] = prev.slice(); save(); render(); toast('Скопійовано з попереднього дня');
   };
   $('clearDay').onclick = () => {
-    const key = dateKey(dayOffset(sel)), old = getDay(key);
-    if (!old) return;
+    const key = dateKey(dayOffset(sel));
+    if (!manualDay(key)) { toast(autoDay(key) ? 'Це графік ДТЕК, його не змінено' : 'День і так порожній'); return; }
     delete bucket()[key]; save(); render();
-    toast('День очищено');
+    toast(autoDay(key) ? 'Повернуто графік ДТЕК' : 'День очищено');
   };
 
   // ---------- підсумок ----------
@@ -184,12 +190,51 @@
   function renderSum() {
     const data = getDay(dateKey(dayOffset(sel)));
     $('queueBadge').textContent = st.queue ? `Черга ${st.queue}` : 'Черга не вибрана';
+    renderSource();
     if (!data || !data.some(Boolean)) { $('sum').textContent = data ? 'Відключень не заплановано.' : 'Графік на цей день не внесено.'; return; }
     const off = data.filter((v) => v === 1).length, mb = data.filter((v) => v === 2).length;
     const r = ranges(data, 1), rm = ranges(data, 2);
     $('sum').innerHTML = `Без світла <b>${hrs(off)}</b>${mb ? `, можливо ще <b>${hrs(mb)}</b>` : ''}.`
       + (r.length ? `<br>Відключення: ${r.join(', ')}` : '')
       + (rm.length ? `<br>Можливі: ${rm.join(', ')}` : '');
+  }
+
+  // ---------- джерело графіка ----------
+  const shortDT = (s) => (s || '').replace(/^(\d{2})\.(\d{2})\.\d{4}\s*/, '$1.$2 ');
+  function renderSource() {
+    const key = dateKey(dayOffset(sel)), el = $('source');
+    const manual = manualDay(key), a = autoDay(key);
+    $('clearDay').textContent = manual && a ? 'Повернути графік ДТЕК' : 'Очистити';
+    el.className = 'source';
+    if (!st.queue) {
+      el.textContent = auto ? 'Вибери чергу вище, і графік ДТЕК підтягнеться сам.' : 'Вибери чергу вище.';
+      el.classList.add('warn');
+    } else if (manual) {
+      el.textContent = a ? '✎ Змінено вручну. Графік ДТЕК для цього дня є, його можна повернути.' : '✎ Внесено вручну.';
+    } else if (a) {
+      el.textContent = `● Графік ДТЕК, оновлено ${shortDT(auto.dtek_updated)}`;
+      el.classList.add('live');
+    } else if (auto) {
+      el.textContent = 'ДТЕК ще не опублікував графік на цей день.';
+    } else {
+      el.textContent = autoState === 'error' ? 'Не вдалося завантажити графік ДТЕК. Перевір інтернет.' : 'Завантажую графік ДТЕК…';
+    }
+  }
+  let autoState = 'idle';
+  async function loadAuto() {
+    try {
+      const r = await fetch('data/schedule.json?t=' + Date.now(), { cache: 'no-store' });
+      if (!r.ok) throw new Error(r.status);
+      const data = await r.json();
+      if (!data || typeof data.days !== 'object') throw new Error('bad data');
+      const changed = JSON.stringify(data) !== JSON.stringify(auto);
+      auto = data; autoState = 'ok';
+      localStorage.setItem(AUTO_KEY, JSON.stringify(auto));
+      if (changed && paint === null) render();
+    } catch {
+      autoState = 'error';
+      if (paint === null) renderSum();
+    }
   }
 
   // ---------- «зараз» ----------
@@ -221,8 +266,10 @@
     const seq = timeline();
     box.className = 'now';
     if (!seq) {
-      $('nowState').textContent = 'Графік на сьогодні не внесено';
-      $('nowNext').textContent = 'Познач години без світла нижче або встав графік текстом.';
+      $('nowState').textContent = st.queue ? 'Графіка на сьогодні немає' : 'Вибери свою чергу';
+      $('nowNext').textContent = !st.queue ? 'Черга потрібна, щоб підтягнути графік ДТЕК.'
+        : auto ? 'ДТЕК ще не опублікував графік на сьогодні. Можна внести його вручну.'
+        : autoState === 'error' ? 'Не вдалося завантажити графік ДТЕК. Можна внести його вручну.' : 'Завантажую графік ДТЕК…';
       return;
     }
     const mins = now.getHours() * 60 + now.getMinutes();
@@ -275,7 +322,7 @@
     const items = pastePreview();
     if (!items.length) { e.preventDefault(); toast('Не знайшов жодного проміжку часу'); return; }
     const key = dateKey(dayOffset(sel));
-    if ($('pasteReplace').checked) delete bucket()[key];
+    if ($('pasteReplace').checked) bucket()[key] = Array(SLOTS).fill(0);
     const arr = ensureDay(key);
     for (const { a, b, val } of items) for (let i = a; i < b; i++) arr[i] = (arr[i] === 1 || val === 1) ? 1 : Math.max(arr[i], val);
     save(); render(); toast(`Внесено проміжків: ${items.length}`);
@@ -338,12 +385,14 @@
   // ---------- рендер ----------
   function render() { renderDays(); renderGrid(); renderSum(); renderNow(); }
   applyTheme(); render(); checkNotify();
+  loadAuto().then(checkNotify);
+  setInterval(() => { if (!document.hidden) loadAuto(); }, 5 * 60 * 1000);
   let lastMin = -1;
   setInterval(() => {
     const m = new Date().getMinutes();
     if (m !== lastMin) { lastMin = m; if (paint === null) { renderNow(); if (m % 30 === 0) renderGrid(); } checkNotify(); }
   }, 15000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); checkNotify(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); loadAuto().then(checkNotify); } });
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
