@@ -203,6 +203,7 @@
   const shortDT = (s) => (s || '').replace(/^(\d{2})\.(\d{2})\.\d{4}\s*/, '$1.$2 ');
   function renderSource() {
     const key = dateKey(dayOffset(sel)), el = $('source');
+    if (!el) return;
     const manual = manualDay(key), a = autoDay(key);
     $('clearDay').textContent = manual && a ? 'Повернути графік ДТЕК' : 'Очистити';
     el.className = 'source';
