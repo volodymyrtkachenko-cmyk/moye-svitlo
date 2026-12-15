@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Моє світло</title>
+<meta name="description" content="Особистий трекер графіка відключень світла ДТЕК Дніпровські електромережі.">
+<meta name="theme-color" content="#f6f5f2" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#151514" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="wrap">
+
+  <header class="top">
+    <h1><span class="bolt" aria-hidden="true">⚡</span> Моє світло</h1>
+    <button class="icon-btn" id="themeBtn" type="button" aria-label="Змінити тему">◐</button>
+  </header>
+
+  <section class="now" id="now" aria-live="polite">
+    <div class="now-meta" id="nowMeta">Адреса не вказана</div>
+    <div class="now-state" id="nowState">Графік ще не заповнено</div>
+    <div class="now-next" id="nowNext">Познач години без світла нижче або встав графік текстом.</div>
+    <div class="timeline" id="timeline" aria-hidden="true"></div>
+    <div class="timeline-scale" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+  </section>
+
+  <section class="card">
+    <h2>📍 Адреса і черга</h2>
+    <div class="row">
+      <label>Населений пункт<input id="city" autocomplete="address-level2" placeholder="м. Дніпро"></label>
+      <label>Вулиця<input id="street" autocomplete="address-line1" placeholder="просп. Яворницького"></label>
+    </div>
+    <div class="row">
+      <label>Будинок<input id="house" placeholder="12"></label>
+      <label>Черга (підгрупа)<select id="queue"></select></label>
+    </div>
+    <div class="btns">
+      <button class="btn primary" id="openDtek" type="button">Відкрити ДТЕК і скопіювати адресу</button>
+    </div>
+    <p class="hint">Адресу вставиш на сайті ДТЕК одним натиском, там же подивишся свою чергу. Усе зберігається лише в цьому браузері.</p>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>🗓 Графік</h2>
+      <span class="queue-badge" id="queueBadge"></span>
+    </div>
+    <div class="days" id="days" role="tablist"></div>
+    <div class="grid" id="grid"></div>
+    <div class="legend">
+      <span><i class="sw on"></i>Світло є</span>
+      <span><i class="sw off"></i>Відключення</span>
+      <span><i class="sw maybe"></i>Можливе</span>
+    </div>
+    <div class="sum" id="sum"></div>
+    <div class="btns">
+      <button class="btn" id="pasteBtn" type="button">Вставити текстом</button>
+      <button class="btn" id="copyPrev" type="button">Як попередній день</button>
+      <button class="btn ghost" id="clearDay" type="button">Очистити</button>
+    </div>
+    <p class="hint">Натисни на півгодини, щоб змінити стан: світло → відключення → можливе. Проведи пальцем, щоб позначити кілька поспіль.</p>
+  </section>
+
+  <section class="card">
+    <h2>🔔 Нагадування</h2>
+    <label class="switch-row">
+      <span>Сповіщати перед відключенням</span>
+      <input type="checkbox" id="notify">
+    </label>
+    <label>За скільки хвилин
+      <select id="lead">
+        <option value="10">10 хв</option>
+        <option value="15">15 хв</option>
+        <option value="30">30 хв</option>
+        <option value="60">1 год</option>
+      </select>
+    </label>
+    <p class="hint">Працює, поки застосунок відкритий (у вкладці або встановлений на екран «Додому»).</p>
+  </section>
+
+  <section class="card">
+    <h2>🔗 Корисне</h2>
+    <div class="btns">
+      <a class="btn" href="https://www.dtek-dnem.com.ua/ua/shutdowns" target="_blank" rel="noopener">Графіки ДТЕК ДнЕМ</a>
+      <button class="btn" id="exportBtn" type="button">Зберегти копію</button>
+      <button class="btn" id="importBtn" type="button">Відновити з копії</button>
+      <input type="file" id="importFile" accept="application/json" hidden>
+    </div>
+    <p class="hint">Сайт ДТЕК не дозволяє стороннім сторінкам читати свої дані, тому графік вносиш сам: вручну або вставкою тексту.</p>
+  </section>
+
+  <footer class="foot">Неофіційний застосунок, не пов'язаний із ДТЕК.</footer>
+</main>
+
+<dialog id="pasteDlg">
+  <form method="dialog" class="dlg">
+    <h3>Вставити графік текстом</h3>
+    <p class="hint">Скопіюй рядки з часом із сайту ДТЕК, Telegram чи Viber. Розпізнаю формати на кшталт <b>08:00–12:00</b>, <b>з 8 до 11:30</b>, <b>14.00-17.30</b>. Рядки зі словом «можлив» стануть «можливим відключенням».</p>
+    <textarea id="pasteText" rows="7" placeholder="08:00–11:30&#10;з 15:00 до 18:00&#10;можливе 21:00-22:30"></textarea>
+    <label class="switch-row"><span>Замінити поточний день</span><input type="checkbox" id="pasteReplace" checked></label>
+    <div class="preview" id="pastePreview"></div>
+    <div class="btns end">
+      <button class="btn ghost" value="cancel">Скасувати</button>
+      <button class="btn primary" id="pasteApply" value="ok">Застосувати</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast" role="status"></div>
+<script src="app.js"></script>
+</body>
+</html>
