@@ -4,114 +4,75 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Моє світло</title>
-<meta name="description" content="Особистий трекер графіка відключень світла ДТЕК Дніпровські електромережі.">
-<meta name="theme-color" content="#f6f5f2" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#151514" media="(prefers-color-scheme: dark)">
+<meta name="description" content="Чи є світло зараз і коли зміниться: графік відключень ДТЕК Дніпровські електромережі.">
+<meta name="theme-color" content="#0b0c0e" id="themeColor">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Світло">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
-<body>
-<main class="wrap">
+<body data-state="none">
+<main class="app">
 
-  <header class="top">
-    <h1><span class="bolt" aria-hidden="true">⚡</span> Моє світло</h1>
-    <button class="icon-btn" id="themeBtn" type="button" aria-label="Змінити тему">◐</button>
+  <header class="bar">
+    <button class="chip" id="queueChip" type="button" aria-haspopup="dialog">
+      <span class="chip-dot" aria-hidden="true"></span>
+      <span id="queueLabel">Обрати чергу</span>
+      <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <div class="clock" id="clock" aria-hidden="true"></div>
   </header>
 
-  <section class="now" id="now" aria-live="polite">
-    <div class="now-meta" id="nowMeta">Адреса не вказана</div>
-    <div class="now-state" id="nowState">Графік ще не заповнено</div>
-    <div class="now-next" id="nowNext">Вибери свою чергу нижче.</div>
-    <div class="timeline" id="timeline" aria-hidden="true"></div>
-    <div class="timeline-scale" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+  <section class="hero" aria-live="polite">
+    <div class="ring-wrap">
+      <svg class="ring" id="ring" viewBox="0 0 320 320" role="img" aria-label="Графік доби"></svg>
+      <div class="core">
+        <div class="kicker" id="kicker">зараз</div>
+        <div class="status" id="status">…</div>
+        <div class="until" id="until"></div>
+        <div class="count" id="count"></div>
+      </div>
+    </div>
+    <p class="day-sum" id="daySum"></p>
   </section>
 
-  <section class="card">
-    <h2>📍 Адреса і черга</h2>
-    <div class="row">
-      <label>Населений пункт<input id="city" autocomplete="address-level2" placeholder="м. Дніпро"></label>
-      <label>Вулиця<input id="street" autocomplete="address-line1" placeholder="просп. Яворницького"></label>
-    </div>
-    <div class="row">
-      <label>Будинок<input id="house" placeholder="12"></label>
-      <label>Черга (підгрупа)<select id="queue"></select></label>
-    </div>
-    <div class="btns">
-      <button class="btn primary" id="openDtek" type="button">Відкрити ДТЕК і скопіювати адресу</button>
-    </div>
-    <p class="hint">Свою чергу один раз подивись на сайті ДТЕК (адреса вставиться одним натиском) і вибери тут. Адреса зберігається лише в цьому браузері.</p>
+  <section class="next" id="nextBox" hidden>
+    <h2>Далі</h2>
+    <ol id="nextList"></ol>
   </section>
 
-  <section class="card">
-    <div class="card-head">
-      <h2>🗓 Графік</h2>
-      <span class="queue-badge" id="queueBadge"></span>
-    </div>
-    <div class="days" id="days" role="tablist"></div>
-    <div class="source" id="source"></div>
-    <div class="grid" id="grid"></div>
-    <div class="legend">
-      <span><i class="sw on"></i>Світло є</span>
-      <span><i class="sw off"></i>Відключення</span>
-      <span><i class="sw maybe"></i>Можливе</span>
-    </div>
-    <div class="sum" id="sum"></div>
-    <div class="btns">
-      <button class="btn" id="pasteBtn" type="button">Вставити текстом</button>
-      <button class="btn" id="copyPrev" type="button">Як попередній день</button>
-      <button class="btn ghost" id="clearDay" type="button">Очистити</button>
-    </div>
-    <p class="hint">Графік ДТЕК підтягується сам. Якщо треба поправити, натисни на півгодини (світло → відключення → можливе) або проведи пальцем по кількох.</p>
-  </section>
-
-  <section class="card">
-    <h2>🔔 Нагадування</h2>
-    <label class="switch-row">
-      <span>Сповіщати перед відключенням</span>
-      <input type="checkbox" id="notify">
-    </label>
-    <label>За скільки хвилин
-      <select id="lead">
-        <option value="10">10 хв</option>
-        <option value="15">15 хв</option>
-        <option value="30">30 хв</option>
-        <option value="60">1 год</option>
-      </select>
-    </label>
-    <p class="hint">Працює, поки застосунок відкритий (у вкладці або встановлений на екран «Додому»).</p>
-  </section>
-
-  <section class="card">
-    <h2>🔗 Корисне</h2>
-    <div class="btns">
-      <a class="btn" href="https://www.dtek-dnem.com.ua/ua/shutdowns" target="_blank" rel="noopener">Графіки ДТЕК ДнЕМ</a>
-      <button class="btn" id="exportBtn" type="button">Зберегти копію</button>
-      <button class="btn" id="importBtn" type="button">Відновити з копії</button>
-      <input type="file" id="importFile" accept="application/json" hidden>
-    </div>
-    <p class="hint">Графік черг раз на ~20 хвилин забирає з сайту ДТЕК GitHub Actions. Якщо ДТЕК змінить сайт або заблокує запити, графік можна внести вручну чи вставкою тексту.</p>
-  </section>
-
-  <footer class="foot">Неофіційний застосунок, не пов'язаний із ДТЕК.</footer>
+  <footer class="foot" id="foot">
+    <span id="updated">Завантажую графік…</span>
+    <button class="link" id="refresh" type="button">Оновити</button>
+  </footer>
 </main>
 
-<dialog id="pasteDlg">
-  <form method="dialog" class="dlg">
-    <h3>Вставити графік текстом</h3>
-    <p class="hint">Скопіюй рядки з часом із сайту ДТЕК, Telegram чи Viber. Розпізнаю формати на кшталт <b>08:00–12:00</b>, <b>з 8 до 11:30</b>, <b>14.00-17.30</b>. Рядки зі словом «можлив» стануть «можливим відключенням».</p>
-    <textarea id="pasteText" rows="7" placeholder="08:00–11:30&#10;з 15:00 до 18:00&#10;можливе 21:00-22:30"></textarea>
-    <label class="switch-row"><span>Замінити поточний день</span><input type="checkbox" id="pasteReplace" checked></label>
-    <div class="preview" id="pastePreview"></div>
-    <div class="btns end">
-      <button class="btn ghost" value="cancel">Скасувати</button>
-      <button class="btn primary" id="pasteApply" value="ok">Застосувати</button>
-    </div>
-  </form>
+<dialog id="sheet">
+  <div class="sheet-body">
+    <div class="grab" aria-hidden="true"></div>
+    <h2>Моя черга</h2>
+    <div class="queues" id="queues" role="radiogroup" aria-label="Черга"></div>
+    <a class="find" href="https://www.dtek-dnem.com.ua/ua/shutdowns" target="_blank" rel="noopener">Не знаєш чергу? Дізнайся на сайті ДТЕК ↗</a>
+
+    <h2>Сповіщення</h2>
+    <label class="row-switch">
+      <span>Попереджати про відключення</span>
+      <input type="checkbox" id="notify" role="switch">
+    </label>
+    <div class="seg" id="lead" role="radiogroup" aria-label="За скільки попереджати"></div>
+    <p class="note">Працює, поки застосунок відкритий у браузері або встановлений на екран «Додому».</p>
+
+    <button class="done" id="closeSheet" type="button">Готово</button>
+    <p class="legal">Неофіційний застосунок, не пов'язаний із ДТЕК.<br>Налаштування зберігаються лише на цьому пристрої.</p>
+  </div>
 </dialog>
 
 <div class="toast" id="toast" role="status"></div>
-<script src="app.js?v=3"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>
