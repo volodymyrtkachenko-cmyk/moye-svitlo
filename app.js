@@ -8,7 +8,7 @@
   const NAMES = ['Світло є', 'Відключення', 'Можливе відключення'];
   const CLS = ['', 'off', 'maybe'];
   const QUEUES = [];
-  for (let a = 1; a <= 6; a++) for (let b = 1; b <= 2; b++) QUEUES.push(`${a}.${b}`);
+  for (let a = 1; a <= 18; a++) QUEUES.push(`${a}.1`); // ДТЕК ДнЕМ: черги GPV1.1–GPV18.1
   const WD = ['Нд', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
 
   const $ = (id) => document.getElementById(id);
