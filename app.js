@@ -1,309 +1,1285 @@
-(() => {
-  'use strict';
+import {
+  SLOTS,
+  WEEKDAY_SHORT,
+  addDays,
+  extractRuns,
+  formatDuration,
+  formatHours,
+  formatShortDate,
+  kyivNow,
+  parseDtekTimestamp,
+  slotRangeText,
+  slotToTime,
+  sortQueueList,
+} from './js/time.js';
+import {
+  fetchSchedule,
+  getApiMode,
+  normalizeSchedulePayload,
+  resolveGroup,
+  searchCities,
+  searchHouses,
+  searchStreets,
+} from './js/api.js';
+import {
+  exportBackupJson,
+  getActiveLocation,
+  importBackupJson,
+  loadCachedSchedule,
+  loadState,
+  removeLocation,
+  saveCachedSchedule,
+  saveState,
+  setActiveLocation,
+  upsertLocation,
+} from './js/store.js';
+import {
+  STATE_META,
+  buildIcsCalendar,
+  buildMultiDaySequence,
+  buildShareText,
+  computeCityPulse,
+  findPowerWindows,
+  formatOutageIntervalsText,
+  getCurrentStatus,
+  getOperatorData,
+  resolveDaySlots,
+} from './js/planner.js';
+import { drawDialRing } from './js/ring.js';
 
-  const KEY = 'moye-svitlo';
-  const AUTO_KEY = KEY + '-auto';
-  const SLOTS = 48;                       // півгодинні проміжки доби
-  const QUEUES = Array.from({ length: 18 }, (_, i) => `${i + 1}.1`); // ДТЕК ДнЕМ: GPV1.1–GPV18.1
-  const LEADS = [10, 15, 30, 60];
-  const STALE_HOURS = 6;                  // після скількох годин без оновлень ДТЕК попереджаємо
+const $ = (id) => document.getElementById(id);
 
-  const $ = (id) => document.getElementById(id);
-  const pad = (n) => String(n).padStart(2, '0');
-  const NS = 'http://www.w3.org/2000/svg';
+const POPULAR_DNIPRO_STREETS = [
+  'Яворницького',
+  'Слобожанський',
+  'Перемоги',
+  'Робоча',
+  'Калинова',
+  'Поля',
+  'Науки',
+  'Тополя',
+  'Титова',
+];
 
-  // ---------- налаштування ----------
-  const defaults = { queue: '', notify: false, lead: 15, notified: [] };
-  let st = { ...defaults };
-  try {
-    const raw = JSON.parse(localStorage.getItem(KEY) || '{}');
-    st = { ...defaults, queue: QUEUES.includes(raw.queue) ? raw.queue : '', notify: !!raw.notify,
-      lead: LEADS.includes(raw.lead) ? raw.lead : 15, notified: Array.isArray(raw.notified) ? raw.notified : [] };
-  } catch { /* порожні налаштування */ }
-  const save = () => localStorage.setItem(KEY, JSON.stringify(st));
+let state = loadState();
+let schedule = normalizeSchedulePayload(loadCachedSchedule());
+let activeTab = 'my';
+let dayTab = 'today'; // 'today' | 'tomorrow' | 'week'
+let plannerDuration = 120;
+let matrixDso = 301;
+let matrixDayMode = 'today'; // 'today' | 'tomorrow' | 'weekday'
+let matrixWeekday = kyivNow().weekday;
+let matrixFilter = 'all'; // 'all' | 'on_now' | 'saved'
+let manualMode = false;
+let manualQueueSelected = '1.1';
+let deferredInstallPrompt = null;
 
-  // ---------- час (завжди за Києвом, навіть якщо телефон в іншому поясі) ----------
-  const fmtKyiv = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Europe/Kyiv', year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  });
-  const dbg = new URLSearchParams(location.search).get('now'); // ?now=14:10 для перевірки станів
-  function kyivNow() {
-    const o = {};
-    for (const p of fmtKyiv.formatToParts(new Date())) o[p.type] = p.value;
-    let mins = +o.hour * 60 + +o.minute;
-    if (dbg && /^\d{1,2}:\d{2}$/.test(dbg)) { const [h, m] = dbg.split(':'); mins = +h * 60 + +m; }
-    return { key: `${o.year}-${o.month}-${o.day}`, mins };
-  }
-  const addDays = (key, n) => {
-    const [y, m, d] = key.split('-').map(Number);
-    return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
-  };
-  const slotTime = (i) => `${pad(Math.floor(i / 2) % 24)}:${i % 2 ? '30' : '00'}`;
-  const dur = (min) => {
-    if (min < 1) return 'менше хвилини';
-    const h = Math.floor(min / 60), m = Math.round(min % 60);
-    return (h ? `${h} год` : '') + (h && m ? ' ' : '') + (m ? `${m} хв` : '');
-  };
-  const hoursText = (slots) => { const h = slots / 2; return (Number.isInteger(h) ? h : h.toFixed(1).replace('.', ',')) + ' год'; };
+// Стан конструктора адреси
+const finder = {
+  cityId: 6,
+  cityName: 'м. Дніпро',
+  street: null,
+  house: null,
+  resolved: null,
+  streetItems: [],
+  houseItems: [],
+  streetHighlight: -1,
+  houseHighlight: -1,
+};
 
-  // ---------- дані ДТЕК ----------
-  let auto = null, loadState = 'idle', fetchedOk = 0;
-  try { auto = JSON.parse(localStorage.getItem(AUTO_KEY) || 'null'); } catch { auto = null; }
-  const dayData = (key) => (st.queue && auto?.days?.[key]?.[st.queue]) || null;
+let toastTimer = null;
+function showToast(text) {
+  const el = $('toast');
+  el.textContent = text;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+}
 
-  async function loadAuto(manual) {
-    loadState = 'loading'; if (manual) $('refresh').textContent = 'Оновлюю…';
-    try {
-      const r = await fetch('data/schedule.json', { cache: 'no-store' });
-      if (!r.ok) throw new Error(r.status);
-      const data = await r.json();
-      if (!data || typeof data.days !== 'object') throw new Error('bad data');
-      auto = data; loadState = 'ok'; fetchedOk = Date.now();
-      localStorage.setItem(AUTO_KEY, JSON.stringify(auto));
-      if (manual) toast('Графік оновлено');
-    } catch {
-      loadState = 'error';
-      if (manual) toast('Не вдалося завантажити. Перевір інтернет.');
-    }
-    $('refresh').textContent = 'Оновити';
-    render();
-  }
+function applyTheme(theme) {
+  const t = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', t);
+  $('themeColorMeta').content = t === 'light' ? '#f6f5f1' : '#0c0e12';
+  const btn = $('btnThemeToggle');
+  btn.setAttribute('aria-label', t === 'light' ? 'Увімкнути темну тему' : 'Увімкнути світлу тему');
+}
 
-  // послідовність слотів від сьогодні: [{key, slots}], поки дні є в графіку
-  function sequence(today) {
-    const seq = [];
-    for (let d = 0; d < 4; d++) {
-      const data = dayData(addDays(today, d));
-      if (!data) break;
-      seq.push(...data);
-    }
-    return seq;
-  }
+function switchTab(tab, updateUrl = true) {
+  activeTab = ['my', 'addresses', 'schedules'].includes(tab) ? tab : 'my';
+  const panels = { my: $('panelMy'), addresses: $('panelAddresses'), schedules: $('panelSchedules') };
+  const tabs = { my: $('tabMy'), addresses: $('tabAddresses'), schedules: $('tabSchedules') };
 
-  const STATE_NAME = ['Світло є', 'Світла немає', 'Можливе відключення'];
-  const STATE_CLS = ['on', 'off', 'maybe'];
-
-  // ---------- кільце доби ----------
-  const R = 118, C = 160, SW = 24;
-  const polar = (deg, r = R) => { const a = (deg - 90) * Math.PI / 180; return [C + r * Math.cos(a), C + r * Math.sin(a)]; };
-  const f = (n) => n.toFixed(2);
-  function arcPath(a0, a1) {
-    const [x0, y0] = polar(a0), [x1, y1] = polar(a1);
-    return `M${f(x0)} ${f(y0)}A${R} ${R} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${f(x1)} ${f(y1)}`;
-  }
-  const el = (name, attrs) => { const e = document.createElementNS(NS, name); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
-
-  function runs(arr, from = 0) {
-    const out = []; let s = from;
-    for (let i = from + 1; i <= arr.length; i++) {
-      if (i === arr.length || arr[i] !== arr[s]) { out.push({ a: s, b: i, v: arr[s] }); s = i; }
-    }
-    return out;
-  }
-
-  function drawRing(today, mins) {
-    const svg = $('ring'); svg.innerHTML = '';
-    svg.append(el('circle', { cx: C, cy: C, r: R, fill: 'none', stroke: 'rgba(255,255,255,.06)', 'stroke-width': SW }));
-
-    const data = dayData(today);
-    if (data) {
-      const nowDeg = mins / 1440 * 360;
-      const g = el('g', { fill: 'none', 'stroke-width': SW, class: 'seg' });
-      const gap = 0.7;
-      for (const r of runs(data)) {
-        const a0 = r.a / SLOTS * 360 + gap, a1 = r.b / SLOTS * 360 - gap;
-        g.append(el('path', { d: arcPath(a0, a1), class: 'seg-' + STATE_CLS[r.v], 'stroke-linecap': 'butt' }));
-      }
-      // минуле тьмяніє: яскрава копія обрізана клином від «зараз» до кінця доби
-      const dim = g.cloneNode(true); dim.setAttribute('opacity', '.32');
-      const pts = [`${C},${C}`];
-      for (let d = nowDeg; d <= 360; d += 5) pts.push(polar(d, 200).map(f).join(','));
-      pts.push(polar(360, 200).map(f).join(','));
-      const clip = el('clipPath', { id: 'future' }); clip.append(el('polygon', { points: pts.join(' ') }));
-      svg.append(clip, dim);
-      g.setAttribute('clip-path', 'url(#future)');
-      svg.append(g);
-
-      const [nx, ny] = polar(nowDeg);
-      svg.append(el('circle', { cx: f(nx), cy: f(ny), r: 11, class: 'needle' }));
-    }
-
-    for (const [h, label] of [[0, '00'], [6, '06'], [12, '12'], [18, '18']]) {
-      const [x, y] = polar(h / 24 * 360, R + 26);
-      const t = el('text', { x: f(x), y: f(y), class: 'lbl' }); t.textContent = label; svg.append(t);
-    }
+  for (const key of Object.keys(panels)) {
+    const selected = key === activeTab;
+    panels[key].hidden = !selected;
+    tabs[key].setAttribute('aria-selected', String(selected));
   }
 
-  // ---------- головний рендер ----------
-  function setState(s) {
-    document.body.dataset.state = s;
-    $('themeColor').content = '#0b0c0e';
+  if (updateUrl && typeof history !== 'undefined') {
+    const url = new URL(location.href);
+    url.searchParams.set('tab', activeTab);
+    history.replaceState(null, '', url);
   }
-
-  function render() {
-    const now = kyivNow(), today = now.key, mins = now.mins;
-    $('queueLabel').textContent = st.queue ? `Черга ${st.queue}` : 'Обрати чергу';
-    $('clock').textContent = `${pad(Math.floor(mins / 60))}:${pad(mins % 60)}`;
-    renderFooter();
-
-    const seq = sequence(today);
-    drawRing(today, mins);
-    const nextBox = $('nextBox'); nextBox.hidden = true;
-    $('daySum').innerHTML = '';
-
-    if (!st.queue) return empty('Обери чергу', 'Дізнатись її можна на сайті ДТЕК', '');
-    if (!seq.length) {
-      if (!auto) return empty(loadState === 'error' ? 'Немає даних' : 'Завантажую…',
-        loadState === 'error' ? 'Не вдалося завантажити графік ДТЕК' : 'Графік ДТЕК', '');
-      return empty('Графіка немає', 'ДТЕК ще не опублікував графік на сьогодні', '');
-    }
-
-    const i0 = Math.min(SLOTS - 1, Math.floor(mins / 30)), cur = seq[i0];
-    setState(STATE_CLS[cur]);
-    $('kicker').textContent = 'зараз';
-    $('status').textContent = STATE_NAME[cur];
-
-    let j = i0 + 1; while (j < seq.length && seq[j] === cur) j++;
-    if (j >= seq.length) {
-      $('until').textContent = 'без змін до кінця графіка';
-      $('count').textContent = '';
-    } else {
-      $('until').textContent = cur === 0 ? 'до відключення' : cur === 1 ? 'до появи світла' : 'можливе до';
-      $('count').textContent = dur(j * 30 - mins);
-    }
-
-    const t = dayData(today);
-    const off = t.filter((v) => v === 1).length, mb = t.filter((v) => v === 2).length;
-    $('daySum').innerHTML = off || mb
-      ? `Сьогодні без світла <b>${hoursText(off)}</b>${mb ? `, можливо ще <b>${hoursText(mb)}</b>` : ''}`
-      : 'Сьогодні відключень не заплановано';
-
-    renderNext(seq, j, mins);
-    checkNotify(seq, mins, today);
-  }
-
-  function empty(title, sub, kicker) {
-    setState('none');
-    $('kicker').textContent = kicker || '';
-    $('status').textContent = title;
-    $('until').textContent = sub;
-    $('count').textContent = '';
-  }
-
-  function renderNext(seq, from, mins) {
-    const list = $('nextList'); list.innerHTML = '';
-    if (from >= seq.length) return;
-    const dayLbl = (slot) => { const d = Math.floor(slot / SLOTS); return d === 0 ? '' : d === 1 ? 'завтра · ' : `+${d} дн. · `; };
-    const inText = (min) => (min >= 180 ? `${min % 60 ? '≈' : ''}${Math.round(min / 60)} год` : dur(min));
-    let shown = 0;
-    for (const r of runs(seq, from)) {
-      if (shown >= 3) break;
-      const li = document.createElement('li');
-      const cls = STATE_CLS[r.v], open = r.b >= seq.length;
-      const title = r.v === 0 ? 'Світло з’явиться' : r.v === 1 ? 'Відключення' : 'Можливе відключення';
-      li.innerHTML =
-        `<span class="dot" style="background:var(--${cls})"></span>` +
-        `<div><div class="t1">${title}</div><div class="t2">${open ? 'щонайменше ' : ''}${dur((r.b - r.a) * 30)}</div></div>` +
-        `<div class="when"><div class="time">${slotTime(r.a)}</div><div class="in">${dayLbl(r.a)}за ${inText(r.a * 30 - mins)}</div></div>`;
-      list.append(li); shown++;
-    }
-    $('nextBox').hidden = !shown;
-  }
-
-  function renderFooter() {
-    const foot = $('foot'), u = $('updated'); foot.classList.remove('stale');
-    if (!auto) { u.textContent = loadState === 'error' ? 'Графік не завантажено' : 'Завантажую графік…'; return; }
-    const m = /^(\d{2})\.(\d{2})\.(\d{4}) (\d{2}):(\d{2})$/.exec(auto.dtek_updated || '');
-    let txt = auto.dtek_updated ? `Дані ДТЕК від ${auto.dtek_updated.replace(/\.\d{4}/, '')}` : 'Дані ДТЕК';
-    if (m) {
-      // dtek_updated — київський час; порівнюємо з «зараз» через ту ж зону
-      const k = kyivNow(), [y, mo, d] = k.key.split('-').map(Number);
-      const nowMs = Date.UTC(y, mo - 1, d, 0, k.mins), thenMs = Date.UTC(+m[3], +m[2] - 1, +m[1], +m[4], +m[5]);
-      if ((nowMs - thenMs) / 3.6e6 > STALE_HOURS) { foot.classList.add('stale'); txt += ' · давно не оновлювалось'; }
-    }
-    if (loadState === 'error') { foot.classList.add('stale'); txt += ' · офлайн'; }
-    u.textContent = txt;
-  }
-
-  // ---------- аркуш налаштувань ----------
-  const sheet = $('sheet');
-  const qBox = $('queues');
-  QUEUES.forEach((q) => {
-    const b = document.createElement('button');
-    b.type = 'button'; b.className = 'q'; b.textContent = q; b.setAttribute('role', 'radio'); b.dataset.q = q;
-    b.onclick = () => { st.queue = q; save(); syncSheet(); render(); };
-    qBox.append(b);
-  });
-  const leadBox = $('lead');
-  LEADS.forEach((m) => {
-    const b = document.createElement('button');
-    b.type = 'button'; b.textContent = m === 60 ? '1 год' : `${m} хв`; b.setAttribute('role', 'radio'); b.dataset.m = m;
-    b.onclick = () => { st.lead = m; save(); syncSheet(); };
-    leadBox.append(b);
-  });
-  function syncSheet() {
-    qBox.querySelectorAll('.q').forEach((b) => b.setAttribute('aria-checked', b.dataset.q === st.queue));
-    leadBox.querySelectorAll('button').forEach((b) => b.setAttribute('aria-checked', +b.dataset.m === st.lead));
-    $('notify').checked = st.notify;
-    leadBox.classList.toggle('disabled', !st.notify);
-  }
-  const openSheet = () => { syncSheet(); sheet.showModal(); };
-  $('queueChip').onclick = openSheet;
-  $('closeSheet').onclick = () => sheet.close();
-  sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.close(); });
-  sheet.addEventListener('close', render);
-
-  $('notify').onchange = async (e) => {
-    if (e.target.checked) {
-      if (!('Notification' in window)) { e.target.checked = false; toast('Браузер не підтримує сповіщення'); return; }
-      const p = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
-      if (p !== 'granted') { e.target.checked = false; toast('Сповіщення заборонено в налаштуваннях браузера'); return; }
-    }
-    st.notify = e.target.checked; save(); syncSheet();
-  };
-
-  // ---------- сповіщення ----------
-  async function checkNotify(seq, mins, today) {
-    if (!st.notify || !('Notification' in window) || Notification.permission !== 'granted') return;
-    for (let j = Math.floor(mins / 30) + 1; j < seq.length; j++) {
-      const until = j * 30 - mins;
-      if (until > st.lead) break;
-      if (seq[j] === 1 && seq[j - 1] !== 1) {
-        const id = `${addDays(today, Math.floor(j / SLOTS))}#${j % SLOTS}#${st.queue}`;
-        if (st.notified.includes(id)) continue;
-        st.notified = [...st.notified.filter((x) => x.slice(0, 10) >= addDays(today, -1)), id]; save();
-        const body = `Відключення о ${slotTime(j)}, через ${dur(until)}. Черга ${st.queue}.`;
-        try {
-          const reg = await navigator.serviceWorker?.getRegistration();
-          if (reg) reg.showNotification('Моє світло', { body, icon: 'icon-192.png', tag: id });
-          else new Notification('Моє світло', { body, icon: 'icon-192.png', tag: id });
-        } catch { /* ignore */ }
-      }
-    }
-  }
-
-  // ---------- дрібниці ----------
-  let toastT;
-  function toast(text) {
-    const e = $('toast'); e.textContent = text; e.classList.add('show');
-    clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove('show'), 2200);
-  }
-  $('refresh').onclick = () => loadAuto(true);
-
-  // ---------- запуск ----------
   render();
-  loadAuto().then(() => { if (!st.queue && !sheet.open) openSheet(); });
-  if (!st.queue) openSheet();
-  let lastMin = -1;
+}
+
+// ---------- Завантаження графіка ----------
+async function refreshSchedule(manual = false) {
+  const btn = $('btnRefresh');
+  btn.classList.add('is-spinning');
+  if (manual) $('dataModeText').textContent = 'Оновлення…';
+
+  const data = await fetchSchedule();
+  btn.classList.remove('is-spinning');
+
+  if (data) {
+    schedule = data;
+    saveCachedSchedule(data);
+    if (manual) showToast('Графік оновлено');
+  } else if (manual) {
+    showToast('Не вдалося оновити. Показано збережені дані.');
+  }
+
+  render();
+}
+
+// ---------- Рендер шапки та смуги локацій ----------
+function renderHeader(now) {
+  $('kyivClock').textContent = now.label;
+
+  const badge = $('dataModeBadge');
+  const txt = $('dataModeText');
+  const mode = getApiMode();
+  badge.classList.remove('is-static', 'is-offline');
+
+  if (mode === 'live') {
+    txt.textContent = 'Онлайн · API YASNO';
+  } else if (mode === 'static') {
+    badge.classList.add('is-static');
+    txt.textContent = 'Офлайн-знімок';
+  } else if (!schedule) {
+    badge.classList.add('is-offline');
+    txt.textContent = 'Немає зв’язку';
+  } else {
+    badge.classList.add('is-static');
+    txt.textContent = 'Кеш браузера';
+  }
+
+  // Оновлення футера
+  const foot = $('footer');
+  const updEl = $('footerUpdated');
+  foot.classList.remove('is-stale');
+
+  const active = getActiveLocation(state);
+  const op = getOperatorData(schedule, active.dsoId);
+  const updStr = op?.updated || schedule?.dtek_updated || '';
+
+  if (!schedule) {
+    updEl.textContent = 'Очікуємо на завантаження графіка…';
+  } else {
+    let label = updStr ? `Оновлено оператором: ${updStr}` : 'Графік завантажено';
+    const tsMs = parseDtekTimestamp(updStr);
+    if (tsMs) {
+      const [y, m, d] = now.dateKey.split('-').map(Number);
+      const nowUtcMs = Date.UTC(y, m - 1, d, Math.floor(now.mins / 60), now.mins % 60);
+      if ((nowUtcMs - tsMs) / 3.6e6 > 6) {
+        foot.classList.add('is-stale');
+        label += ' · дані можуть бути застарілими';
+      }
+    }
+    updEl.textContent = label;
+  }
+}
+
+function renderBanners(active, todayStatus) {
+  const reg = $('regimeBanner');
+  reg.hidden = true;
+  reg.classList.remove('is-emergency', 'is-waiting');
+
+  if (todayStatus === 'EmergencyShutdowns') {
+    reg.hidden = false;
+    reg.classList.add('is-emergency');
+    $('regimeBannerTitle').textContent = 'Екстрені / аварійні відключення у м. Дніпро';
+    $('regimeBannerSub').textContent = 'За даними оператора діють аварійні обмеження — погодинний графік може тимчасово не застосовуватись.';
+  } else if (todayStatus === 'WaitingForSchedule') {
+    reg.hidden = false;
+    reg.classList.add('is-waiting');
+    $('regimeBannerTitle').textContent = 'Графік на сьогодні оновлюється оператором';
+    $('regimeBannerSub').textContent = 'Поки немає підтвердженого розкладу, на екрані показано тижневий прогноз для вашої черги.';
+  }
+
+  $('onboardingBanner').hidden = state.locations.length > 0 || activeTab === 'addresses';
+}
+
+function renderLocationsBar(now) {
+  const bar = $('locationsBar');
+  const addBtn = $('btnQuickAddLocation');
+  bar.querySelectorAll('.loc-chip').forEach((el) => el.remove());
+
+  for (const loc of state.locations) {
+    const seqInfo = buildMultiDaySequence(schedule, loc.dsoId, loc.queue, now.dateKey, 2);
+    const todayRes = resolveDaySlots(schedule, loc.dsoId, loc.queue, now.dateKey);
+    const stInfo = getCurrentStatus(seqInfo.slots, now.mins, todayRes.status);
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'loc-chip' + (loc.id === state.activeId ? ' is-active' : '');
+    btn.innerHTML =
+      `<span class="loc-dot ${stInfo.stateCls}" aria-hidden="true"></span>` +
+      `<span>${escapeHtml(loc.label)}</span>` +
+      `<span class="loc-queue mono">${escapeHtml(loc.queue)}</span>` +
+      (stInfo.countdownText ? `<span class="loc-eta mono">${escapeHtml(stInfo.countdownText)}</span>` : '');
+
+    btn.addEventListener('click', () => {
+      state = setActiveLocation(state, loc.id);
+      render();
+    });
+    bar.insertBefore(btn, addBtn);
+  }
+}
+
+// ---------- Рендер Панелі 1: Моє світло ----------
+function renderMyPanel(now, active) {
+  const todayRes = resolveDaySlots(schedule, active.dsoId, active.queue, now.dateKey);
+  const seqInfo = buildMultiDaySequence(schedule, active.dsoId, active.queue, now.dateKey, 3);
+  const stInfo = getCurrentStatus(seqInfo.slots, now.mins, todayRes.status);
+
+  document.body.dataset.state = stInfo.stateCls;
+  renderBanners(active, todayRes.status);
+
+  $('heroKicker').textContent = active.isDemo ? `демо · черга ${active.queue}` : `${active.label} · ${active.queue}`;
+  $('heroStateLabel').textContent = stInfo.stateName;
+  $('heroUntilTime').textContent = stInfo.untilLabel;
+  $('heroCountdown').textContent = stInfo.countdownText;
+  $('heroProgressFill').style.width = `${stInfo.progressPct}%`;
+  $('heroProgressText').textContent = stInfo.progressText;
+
+  drawDialRing($('ringSvg'), todayRes.slots, now.mins, (html) => {
+    $('ringTooltip').innerHTML = html;
+  });
+
+  if (todayRes.slots) {
+    const onSlots = todayRes.slots.filter((v) => v === 0).length;
+    const offSlots = todayRes.slots.filter((v) => v === 1 || v === 2).length;
+    const outRuns = extractRuns(todayRes.slots).filter((r) => r.v === 1 || r.v === 2).length;
+    $('kpiOnHours').textContent = formatHours(onSlots);
+    $('kpiOffHours').textContent = formatHours(offSlots);
+    $('kpiOutageCount').textContent = String(outRuns);
+  } else {
+    $('kpiOnHours').textContent = '—';
+    $('kpiOffHours').textContent = '—';
+    $('kpiOutageCount').textContent = '—';
+  }
+
+  // Паспорт адреси
+  $('passportTitle').textContent = active.isDemo ? `Черга ${active.queue}` : active.label;
+  $('passportSubtitle').textContent = active.streetName
+    ? `${active.cityName}, ${active.streetName}, буд. ${active.houseName}`
+    : `${active.cityName} · Обрано чергу ${active.queue}${active.isDemo ? ' (демо)' : ''}`;
+  $('passportOperator').textContent = active.dsoShort;
+  $('passportQueue').textContent = active.queue;
+  $('passportRegime').textContent =
+    todayRes.status === 'EmergencyShutdowns'
+      ? 'Аварійний'
+      : todayRes.source === 'probable'
+        ? 'Прогноз тижня'
+        : 'Погодинний';
+
+  // Перемикачі доби лінійного графіка
+  $('dayTabToday').setAttribute('aria-pressed', String(dayTab === 'today'));
+  $('dayTabTomorrow').setAttribute('aria-pressed', String(dayTab === 'tomorrow'));
+  $('dayTabWeek').setAttribute('aria-pressed', String(dayTab === 'week'));
+
+  const badge = $('dayScheduleBadge');
+  badge.classList.remove('is-fact', 'is-probable', 'is-emergency');
+
+  if (dayTab === 'week') {
+    $('linearTimelineWrap').hidden = true;
+    $('weeklyGrid').hidden = false;
+    badge.classList.add('is-probable');
+    badge.textContent = 'Тижнева сітка YASNO';
+    renderWeeklyGrid(active, now.weekday);
+  } else {
+    $('linearTimelineWrap').hidden = false;
+    $('weeklyGrid').hidden = true;
+    const targetKey = dayTab === 'tomorrow' ? addDays(now.dateKey, 1) : now.dateKey;
+    const targetRes = resolveDaySlots(schedule, active.dsoId, active.queue, targetKey);
+    if (targetRes.status === 'EmergencyShutdowns') {
+      badge.classList.add('is-emergency');
+      badge.textContent = 'Аварійний режим';
+    } else if (targetRes.source === 'fact') {
+      badge.classList.add('is-fact');
+      badge.textContent = `Підтверджено (${formatShortDate(targetKey)})`;
+    } else if (targetRes.source === 'probable') {
+      badge.classList.add('is-probable');
+      badge.textContent = `Прогноз (${formatShortDate(targetKey)})`;
+    } else {
+      badge.textContent = 'Немає даних';
+    }
+    renderLinearTimeline(targetRes.slots, dayTab === 'today' ? now.mins : -1);
+  }
+
+  renderUpcomingChanges(seqInfo.slots, stInfo.nextChangeSlot, now.mins);
+  renderSmartPlanner(seqInfo.slots, now.mins, now.dateKey);
+}
+
+function renderLinearTimeline(slots, nowMins) {
+  const container = $('linearTimeline');
+  container.innerHTML = '';
+  const curSlot = nowMins >= 0 ? Math.min(SLOTS - 1, Math.floor(nowMins / 30)) : -1;
+
+  for (let i = 0; i < SLOTS; i++) {
+    const val = Array.isArray(slots) ? slots[i] : -1;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'l-slot';
+    if (val >= 0) btn.dataset.v = String(val);
+    if (curSlot >= 0 && i < curSlot) btn.classList.add('is-past');
+    if (i === curSlot) btn.classList.add('is-now-slot');
+
+    const meta = STATE_META[val];
+    const info = `${slotRangeText(i, i + 1)} · ${meta ? meta.name : 'немає даних'}`;
+    btn.setAttribute('aria-label', info);
+    btn.addEventListener('mouseenter', () => {
+      $('timelineTooltip').textContent = info;
+    });
+    btn.addEventListener('focus', () => {
+      $('timelineTooltip').textContent = info;
+    });
+    container.append(btn);
+  }
+}
+
+function renderWeeklyGrid(active, todayWd) {
+  const grid = $('weeklyGrid');
+  grid.innerHTML = '';
+  const op = getOperatorData(schedule, active.dsoId);
+  const weekObj = op?.probable?.[active.queue];
+  if (!weekObj) {
+    grid.innerHTML = '<div class="field-hint">Тижневий шаблон для цієї черги поки відсутній.</div>';
+    return;
+  }
+
+  for (let wd = 0; wd < 7; wd++) {
+    const slots = weekObj[String(wd)] || Array(SLOTS).fill(0);
+    const offCount = slots.filter((v) => v > 0).length;
+    const row = document.createElement('div');
+    row.className = 'week-row' + (wd === todayWd ? ' is-today' : '');
+    const barsHtml = slots.map((v) => `<span data-v="${v}"></span>`).join('');
+    row.innerHTML =
+      `<span class="week-day">${WEEKDAY_SHORT[wd]}${wd === todayWd ? ' ·' : ''}</span>` +
+      `<div class="week-bars" aria-label="${WEEKDAY_SHORT[wd]}: без світла ${formatHours(offCount)}">${barsHtml}</div>` +
+      `<span class="week-sum mono">${formatHours(offCount)}</span>`;
+    grid.append(row);
+  }
+}
+
+function renderUpcomingChanges(seqSlots, fromSlot, nowMins) {
+  const list = $('upcomingList');
+  list.innerHTML = '';
+  if (!seqSlots.length || fromSlot >= seqSlots.length) {
+    list.innerHTML = '<li class="field-hint">Змін у межах доступного графіка не заплановано.</li>';
+    return;
+  }
+
+  let count = 0;
+  for (const r of extractRuns(seqSlots, fromSlot)) {
+    if (count >= 4) break;
+    const meta = STATE_META[r.v] || STATE_META[0];
+    const d = Math.floor(r.a / SLOTS);
+    const dayPrefix = d === 0 ? '' : d === 1 ? 'завтра · ' : `+${d} дн. · `;
+    const open = r.b >= seqSlots.length;
+    const li = document.createElement('li');
+    li.className = 'upcoming-item';
+    li.innerHTML =
+      `<span class="loc-dot ${meta.cls}" aria-hidden="true"></span>` +
+      `<div><div class="upcoming-title">${meta.nextTitle}</div>` +
+      `<div class="upcoming-sub">${open ? 'щонайменше ' : ''}${formatDuration((r.b - r.a) * 30)}</div></div>` +
+      `<div class="upcoming-when"><div class="upcoming-time mono">${slotToTime(r.a)}</div>` +
+      `<div class="upcoming-eta">${dayPrefix}за ${formatDuration(r.a * 30 - nowMins)}</div></div>`;
+    list.append(li);
+    count++;
+  }
+}
+
+function renderSmartPlanner(seqSlots, nowMins, todayKey) {
+  document.querySelectorAll('[data-dur]').forEach((btn) => {
+    btn.setAttribute('aria-pressed', String(Number(btn.dataset.dur) === plannerDuration));
+  });
+
+  const box = $('plannerWindowsList');
+  box.innerHTML = '';
+  const windows = findPowerWindows(seqSlots, nowMins, plannerDuration, todayKey);
+  if (!windows.length) {
+    box.innerHTML = `<div class="field-hint">У найближчому графіку немає безперервного вікна зі світлом від ${formatDuration(plannerDuration)}.</div>`;
+    return;
+  }
+
+  for (const w of windows) {
+    const row = document.createElement('div');
+    row.className = 'planner-row' + (w.isNow ? ' is-now' : '');
+    row.innerHTML =
+      `<div>` +
+      `<div class="planner-range mono">${w.startText} – ${w.endText}</div>` +
+      `<div class="planner-meta">${escapeHtml(w.dayLabel)} · ${w.isNow ? 'триває зараз' : `через ${formatDuration(w.startsInMins)}`}</div>` +
+      `</div>` +
+      `<span class="planner-badge mono">${w.openEnded ? '≥ ' : ''}${formatDuration(w.durationMins)}</span>`;
+    box.append(row);
+  }
+}
+
+// ---------- Рендер Панелі 2: Адреси ----------
+function renderAddressesPanel(now) {
+  const list = $('savedLocationsList');
+  list.innerHTML = '';
+  if (!state.locations.length) {
+    list.innerHTML = '<div class="field-hint">Поки немає збережених адрес. Знайди свій будинок ліворуч або обери чергу вручну.</div>';
+  } else {
+    for (const loc of state.locations) {
+      const seqInfo = buildMultiDaySequence(schedule, loc.dsoId, loc.queue, now.dateKey, 2);
+      const todayRes = resolveDaySlots(schedule, loc.dsoId, loc.queue, now.dateKey);
+      const stInfo = getCurrentStatus(seqInfo.slots, now.mins, todayRes.status);
+
+      const card = document.createElement('div');
+      card.className = 'saved-card' + (loc.id === state.activeId ? ' is-active' : '');
+      const addrLine = loc.streetName
+        ? `${loc.cityName}, ${loc.streetName}, буд. ${loc.houseName} · ${loc.dsoShort} · Черга ${loc.queue}`
+        : `${loc.cityName} · ${loc.dsoShort} · Черга ${loc.queue}`;
+
+      card.innerHTML =
+        `<div class="saved-main">` +
+        `<div class="saved-title"><span class="loc-dot ${stInfo.stateCls}"></span><span>${escapeHtml(loc.label)}</span>` +
+        `<span class="loc-queue mono">${escapeHtml(loc.queue)}</span></div>` +
+        `<div class="saved-addr">${escapeHtml(addrLine)}</div>` +
+        `<div class="field-hint" style="margin-top:3px">${escapeHtml(stInfo.stateName)}${stInfo.countdownText ? ` · ще ${escapeHtml(stInfo.countdownText)}` : ''}</div>` +
+        `</div>` +
+        `<div class="saved-actions">` +
+        `<button class="btn btn-sm" type="button" data-act="select">${loc.id === state.activeId ? 'Активна' : 'Обрати'}</button>` +
+        `<button class="icon-btn" type="button" data-act="del" aria-label="Видалити локацію">✕</button>` +
+        `</div>`;
+
+      card.querySelector('.saved-main').addEventListener('click', () => {
+        state = setActiveLocation(state, loc.id);
+        switchTab('my');
+      });
+      card.querySelector('[data-act="select"]').addEventListener('click', () => {
+        state = setActiveLocation(state, loc.id);
+        switchTab('my');
+      });
+      card.querySelector('[data-act="del"]').addEventListener('click', () => {
+        state = removeLocation(state, loc.id);
+        showToast('Локацію видалено');
+        render();
+      });
+      list.append(card);
+    }
+  }
+
+  // Порівняння локацій на 24 години
+  const comp = $('comparisonTimeline');
+  comp.innerHTML = '';
+  const itemsToCompare = state.locations.length ? state.locations : [getActiveLocation(state)];
+  for (const loc of itemsToCompare) {
+    const res = resolveDaySlots(schedule, loc.dsoId, loc.queue, now.dateKey);
+    const slots = res.slots || Array(SLOTS).fill(0);
+    const onHrs = formatHours(slots.filter((v) => v === 0).length);
+    const row = document.createElement('div');
+    row.className = 'comp-row';
+    row.innerHTML =
+      `<div class="comp-head"><span>${escapeHtml(loc.label)} (${escapeHtml(loc.queue)})</span>` +
+      `<span class="mono" style="color:var(--muted)">${onHrs} зі світлом</span></div>` +
+      `<div class="comp-bars">${slots.map((v) => `<span data-v="${v}"></span>`).join('')}</div>`;
+    comp.append(row);
+  }
+
+  renderManualQueueGrid();
+}
+
+function renderManualQueueGrid() {
+  const dsoId = Number($('manualDsoSelect').value) === 303 ? 303 : 301;
+  const op = getOperatorData(schedule, dsoId);
+  const defaultQueues = dsoId === 303
+    ? ['1.1', '1.2', '2.1', '2.2', '3.1', '3.2', '4.1', '4.2', '5.1', '5.2', '6.1', '6.2']
+    : Array.from({ length: 18 }, (_, i) => `${i + 1}.1`);
+  const queues = sortQueueList(op?.queues?.length ? op.queues : defaultQueues);
+  if (!queues.includes(manualQueueSelected)) manualQueueSelected = queues[0];
+
+  const grid = $('manualQueueGrid');
+  grid.innerHTML = '';
+  for (const q of queues) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'q-btn mono';
+    b.textContent = q;
+    b.setAttribute('role', 'radio');
+    b.setAttribute('aria-checked', String(q === manualQueueSelected));
+    b.addEventListener('click', () => {
+      manualQueueSelected = q;
+      renderManualQueueGrid();
+    });
+    grid.append(b);
+  }
+}
+
+// ---------- Пошук адрес (debounce + клавіатура) ----------
+function initPopularStreets() {
+  const box = $('popularStreetsChips');
+  box.innerHTML = '';
+  for (const name of POPULAR_DNIPRO_STREETS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'quick-chip';
+    btn.textContent = name;
+    btn.addEventListener('click', () => {
+      $('streetSearchInput').value = name;
+      triggerStreetSearch(name);
+      $('streetSearchInput').focus();
+    });
+    box.append(btn);
+  }
+}
+
+let streetTimer = null;
+function triggerStreetSearch(query) {
+  clearTimeout(streetTimer);
+  const clean = query.trim();
+  if (clean.length < 2) {
+    $('streetSuggestions').hidden = true;
+    finder.streetItems = [];
+    return;
+  }
+  streetTimer = setTimeout(async () => {
+    const items = await searchStreets(finder.cityId, clean);
+    finder.streetItems = items;
+    finder.streetHighlight = -1;
+    renderStreetSuggestions();
+  }, 220);
+}
+
+function renderStreetSuggestions() {
+  const list = $('streetSuggestions');
+  const input = $('streetSearchInput');
+  list.innerHTML = '';
+  if (!finder.streetItems.length) {
+    list.innerHTML = '<li class="field-hint" style="padding:10px 12px">Вулицю не знайдено. Спробуй інше написання або обери чергу вручну.</li>';
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    return;
+  }
+
+  finder.streetItems.slice(0, 24).forEach((item, idx) => {
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'combobox-opt';
+    btn.setAttribute('role', 'option');
+    btn.setAttribute('aria-selected', String(idx === finder.streetHighlight));
+    btn.innerHTML =
+      `<span>${escapeHtml(item.value)}</span>` +
+      `<span class="dso-tag ${item.dsoId === 301 ? 'is-dtek' : ''}">${escapeHtml(item.dsoShort)}</span>`;
+    btn.addEventListener('click', () => selectStreet(item));
+    li.append(btn);
+    list.append(li);
+  });
+
+  list.hidden = false;
+  input.setAttribute('aria-expanded', 'true');
+}
+
+async function selectStreet(street) {
+  finder.street = street;
+  finder.house = null;
+  finder.resolved = null;
+  $('streetSearchInput').value = street.value;
+  $('streetSuggestions').hidden = true;
+  $('streetSearchInput').setAttribute('aria-expanded', 'false');
+  $('addressResultCard').hidden = true;
+
+  const hInput = $('houseSearchInput');
+  hInput.disabled = false;
+  hInput.value = '';
+  hInput.placeholder = 'Введи номер будинку (напр. 10, 42А)…';
+
+  const houses = await searchHouses(finder.cityId, street.dsoId, street.id, '');
+  finder.houseItems = houses;
+  finder.houseHighlight = -1;
+  renderHouseSuggestions();
+  hInput.focus();
+}
+
+let houseTimer = null;
+function triggerHouseSearch(query) {
+  if (!finder.street) return;
+  clearTimeout(houseTimer);
+  houseTimer = setTimeout(async () => {
+    const houses = await searchHouses(finder.cityId, finder.street.dsoId, finder.street.id, query);
+    finder.houseItems = houses;
+    finder.houseHighlight = -1;
+    renderHouseSuggestions();
+  }, 180);
+}
+
+function renderHouseSuggestions() {
+  const list = $('houseSuggestions');
+  const input = $('houseSearchInput');
+  const hint = $('houseLimitHint');
+  list.innerHTML = '';
+
+  hint.hidden = finder.houseItems.length < 20;
+
+  if (!finder.houseItems.length) {
+    list.innerHTML = '<li class="field-hint" style="padding:10px 12px">Будинок не знайдено в базі ОСР. Перевір написання або обери чергу вручну.</li>';
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    return;
+  }
+
+  finder.houseItems.forEach((item, idx) => {
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'combobox-opt';
+    btn.setAttribute('role', 'option');
+    btn.setAttribute('aria-selected', String(idx === finder.houseHighlight));
+    btn.textContent = item.value;
+    btn.addEventListener('click', () => selectHouse(item));
+    li.append(btn);
+    list.append(li);
+  });
+
+  list.hidden = false;
+  input.setAttribute('aria-expanded', 'true');
+}
+
+async function selectHouse(house) {
+  finder.house = house;
+  $('houseSearchInput').value = house.value;
+  $('houseSuggestions').hidden = true;
+  $('houseSearchInput').setAttribute('aria-expanded', 'false');
+
+  const res = await resolveGroup(finder.cityId, finder.street.dsoId, finder.street.id, house.id);
+  finder.resolved = res;
+
+  const card = $('addressResultCard');
+  card.hidden = false;
+
+  if (res.notFound || !res.queue) {
+    $('resultOperatorBadge').textContent = finder.street.dsoShort;
+    $('resultQueueBadge').textContent = 'Чергу не визначено';
+    $('resultNowStatus').textContent = 'Поза графіком';
+    $('resultNowStatus').className = 'badge';
+    $('resultTodayIntervals').textContent = 'Для цього будинку черга відключень не закріплена або адреса відсутня в черзі ГПВ. Обери чергу вручну, якщо знаєш її.';
+    $('btnSaveAddress').disabled = true;
+    return;
+  }
+
+  $('btnSaveAddress').disabled = false;
+  const now = kyivNow();
+  const todayRes = resolveDaySlots(schedule, finder.street.dsoId, res.queue, now.dateKey);
+  const seqInfo = buildMultiDaySequence(schedule, finder.street.dsoId, res.queue, now.dateKey, 2);
+  const stInfo = getCurrentStatus(seqInfo.slots, now.mins, todayRes.status);
+
+  $('resultOperatorBadge').textContent = finder.street.dsoName || finder.street.dsoShort;
+  $('resultQueueBadge').textContent = `Черга ${res.queue}`;
+
+  const badge = $('resultNowStatus');
+  badge.textContent = stInfo.stateName;
+  badge.className = 'badge ' + (stInfo.stateVal === 0 ? 'is-fact' : stInfo.stateVal === 2 ? 'is-probable' : 'is-emergency');
+
+  $('resultTodayIntervals').textContent = `Сьогодні відключення: ${formatOutageIntervalsText(todayRes.slots)}`;
+
+  if (!$('locationLabelInput').value.trim()) {
+    $('locationLabelInput').value = 'Дім';
+  }
+}
+
+// ---------- Рендер Панелі 3: Усі графіки ----------
+function renderSchedulesPanel(now) {
+  $('opDtek301').setAttribute('aria-pressed', String(matrixDso === 301));
+  $('opCek303').setAttribute('aria-pressed', String(matrixDso === 303));
+  $('matrixDayToday').setAttribute('aria-pressed', String(matrixDayMode === 'today'));
+  $('matrixDayTomorrow').setAttribute('aria-pressed', String(matrixDayMode === 'tomorrow'));
+  $('matrixDayWeekday').setAttribute('aria-pressed', String(matrixDayMode === 'weekday'));
+  $('matrixWeekdaySelect').hidden = matrixDayMode !== 'weekday';
+  $('matrixWeekdaySelect').value = String(matrixWeekday);
+
+  $('matrixFilterAll').setAttribute('aria-pressed', String(matrixFilter === 'all'));
+  $('matrixFilterOnNow').setAttribute('aria-pressed', String(matrixFilter === 'on_now'));
+  $('matrixFilterSaved').setAttribute('aria-pressed', String(matrixFilter === 'saved'));
+
+  const pulse = computeCityPulse(schedule, matrixDso, now.dateKey, now.mins);
+  $('pulseActiveQueues').textContent = pulse ? `${pulse.onNow} / ${pulse.total}` : '—';
+  $('pulseAvgLight').textContent = pulse ? pulse.avgOnHours : '—';
+  $('pulseBestQueue').textContent = pulse ? pulse.bestQueue : '—';
+  $('pulseUpdatedTime').textContent = pulse ? pulse.updated : '—';
+
+  const op = getOperatorData(schedule, matrixDso);
+  const queues = sortQueueList(op?.queues || []);
+  const savedSet = new Set(state.locations.filter((l) => l.dsoId === matrixDso).map((l) => l.queue));
+  const slotNow = Math.min(SLOTS - 1, Math.floor(now.mins / 30));
+
+  const table = $('matrixTable');
+  table.innerHTML = '';
+
+  const thead = document.createElement('thead');
+  const headRow = document.createElement('tr');
+  headRow.innerHTML = '<th class="col-q">Черга</th>';
+  for (let h = 0; h < 24; h++) {
+    const th = document.createElement('th');
+    th.colSpan = 2;
+    th.textContent = String(h).padStart(2, '0');
+    if (matrixDayMode === 'today' && Math.floor(slotNow / 2) === h) {
+      th.classList.add('is-now-col');
+    }
+    headRow.append(th);
+  }
+  const sumTh = document.createElement('th');
+  sumTh.textContent = 'Без світла';
+  sumTh.style.padding = '0 10px';
+  headRow.append(sumTh);
+  thead.append(headRow);
+  table.append(thead);
+
+  const tbody = document.createElement('tbody');
+  const targetDateKey = matrixDayMode === 'tomorrow' ? addDays(now.dateKey, 1) : now.dateKey;
+
+  for (const q of queues) {
+    let slots = null;
+    if (matrixDayMode === 'weekday') {
+      slots = op?.probable?.[q]?.[String(matrixWeekday)] || null;
+    } else {
+      slots = resolveDaySlots(schedule, matrixDso, q, targetDateKey).slots;
+    }
+    if (!slots) continue;
+
+    const todaySlots = resolveDaySlots(schedule, matrixDso, q, now.dateKey).slots;
+    const isOnNow = todaySlots ? todaySlots[slotNow] === 0 : false;
+    if (matrixFilter === 'on_now' && !isOnNow) continue;
+    if (matrixFilter === 'saved' && !savedSet.has(q)) continue;
+
+    const tr = document.createElement('tr');
+    tr.className = 'matrix-row' + (savedSet.has(q) ? ' is-saved' : '');
+    tr.title = `Натисніть, щоб переглянути графік черги ${q}`;
+
+    const qTd = document.createElement('td');
+    qTd.className = 'col-q mono';
+    qTd.textContent = `${q}${savedSet.has(q) ? ' ★' : ''}`;
+    tr.append(qTd);
+
+    for (let s = 0; s < SLOTS; s++) {
+      const td = document.createElement('td');
+      if (matrixDayMode === 'today' && s === slotNow) td.classList.add('is-now-col');
+      const cell = document.createElement('span');
+      cell.className = 'matrix-cell';
+      cell.dataset.v = String(slots[s]);
+      cell.title = `${q} · ${slotRangeText(s, s + 1)} · ${(STATE_META[slots[s]] || STATE_META[0]).name}`;
+      td.append(cell);
+      tr.append(td);
+    }
+
+    const offCount = slots.filter((v) => v === 1 || v === 2).length;
+    const sumTd = document.createElement('td');
+    sumTd.className = 'mono';
+    sumTd.style.padding = '0 10px';
+    sumTd.style.color = 'var(--muted)';
+    sumTd.textContent = formatHours(offCount);
+    tr.append(sumTd);
+
+    tr.addEventListener('click', () => {
+      const existing = state.locations.find((l) => l.dsoId === matrixDso && l.queue === q);
+      if (existing) {
+        state = setActiveLocation(state, existing.id);
+      } else {
+        state = upsertLocation(state, {
+          label: `Черга ${q}`,
+          dsoId: matrixDso,
+          dsoShort: matrixDso === 303 ? 'ЦЕК' : 'ДТЕК ДнЕМ',
+          queue: q,
+        });
+      }
+      showToast(`Обрано чергу ${q}`);
+      switchTab('my');
+    });
+
+    tbody.append(tr);
+  }
+
+  if (!tbody.children.length) {
+    const emptyTr = document.createElement('tr');
+    emptyTr.innerHTML = `<td colspan="50" style="padding:20px;color:var(--muted)">Немає черг за обраним фільтром.</td>`;
+    tbody.append(emptyTr);
+  }
+  table.append(tbody);
+}
+
+// ---------- Сповіщення ----------
+async function checkNotifications(now) {
+  if ((!state.notifyOutage && !state.notifyRestore) || !('Notification' in window) || Notification.permission !== 'granted') {
+    return;
+  }
+
+  const targets = state.locations.length ? state.locations : [getActiveLocation(state)];
+  let updatedNotified = [...state.notified];
+  let changed = false;
+
+  for (const loc of targets) {
+    const seqInfo = buildMultiDaySequence(schedule, loc.dsoId, loc.queue, now.dateKey, 2);
+    const seq = seqInfo.slots;
+    if (!seq.length) continue;
+
+    const startSlot = Math.floor(now.mins / 30) + 1;
+    for (let j = startSlot; j < seq.length; j++) {
+      const until = j * 30 - now.mins;
+      if (until > state.lead) break;
+
+      const isOutageStart = state.notifyOutage && seq[j] === 1 && seq[j - 1] !== 1;
+      const isRestoreStart = state.notifyRestore && seq[j] === 0 && seq[j - 1] === 1;
+      if (!isOutageStart && !isRestoreStart) continue;
+
+      const dayKey = addDays(now.dateKey, Math.floor(j / SLOTS));
+      const tag = `${dayKey}#${j % SLOTS}#${loc.dsoId}#${loc.queue}#${isOutageStart ? 'off' : 'on'}`;
+      if (updatedNotified.includes(tag)) continue;
+
+      updatedNotified = [...updatedNotified.filter((x) => x.slice(0, 10) >= addDays(now.dateKey, -1)), tag];
+      changed = true;
+
+      const title = isOutageStart ? `⚡ Відключення через ${formatDuration(until)}` : `💡 Світло повернеться через ${formatDuration(until)}`;
+      const body = `${loc.label} (${loc.dsoShort}, черга ${loc.queue}) о ${slotToTime(j)}`;
+
+      try {
+        const reg = await navigator.serviceWorker?.getRegistration();
+        if (reg) await reg.showNotification(title, { body, icon: 'icon-192.png', tag });
+        else new Notification(title, { body, icon: 'icon-192.png', tag });
+      } catch {
+        /* ignore notification permission errors */
+      }
+    }
+  }
+
+  if (changed) {
+    state = { ...state, notified: updatedNotified };
+    saveState(state);
+  }
+}
+
+// ---------- Головний рендер ----------
+function render() {
+  const now = kyivNow();
+  const active = getActiveLocation(state);
+  renderHeader(now);
+  renderLocationsBar(now);
+
+  if (activeTab === 'my') renderMyPanel(now, active);
+  else if (activeTab === 'addresses') renderAddressesPanel(now);
+  else if (activeTab === 'schedules') renderSchedulesPanel(now);
+
+  checkNotifications(now);
+}
+
+// ---------- Події та ініціалізація ----------
+function openShareModal() {
+  const now = kyivNow();
+  const active = getActiveLocation(state);
+  const todayRes = resolveDaySlots(schedule, active.dsoId, active.queue, now.dateKey);
+  const tomRes = resolveDaySlots(schedule, active.dsoId, active.queue, addDays(now.dateKey, 1));
+  const seqInfo = buildMultiDaySequence(schedule, active.dsoId, active.queue, now.dateKey, 2);
+  const stInfo = getCurrentStatus(seqInfo.slots, now.mins, todayRes.status);
+
+  $('sharePreviewText').value = buildShareText(active, stInfo, todayRes, tomRes, now.dateKey);
+  $('btnNativeShare').hidden = !navigator.share;
+  $('shareDialog').showModal();
+}
+
+function downloadFile(filename, content, mime) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
+function wireComboboxKeyboard(inputEl, listEl, getItems, getHighlight, setHighlight, onSelect) {
+  inputEl.addEventListener('keydown', (e) => {
+    if (listEl.hidden) return;
+    const items = getItems();
+    if (!items.length) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setHighlight((getHighlight() + 1) % items.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setHighlight((getHighlight() - 1 + items.length) % items.length);
+    } else if (e.key === 'Enter') {
+      const idx = getHighlight() >= 0 ? getHighlight() : 0;
+      if (items[idx]) {
+        e.preventDefault();
+        onSelect(items[idx]);
+      }
+    } else if (e.key === 'Escape') {
+      listEl.hidden = true;
+      inputEl.setAttribute('aria-expanded', 'false');
+    }
+  });
+}
+
+function initEvents() {
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+
+  $('btnOnboardingGo').addEventListener('click', () => switchTab('addresses'));
+  $('btnQuickAddLocation').addEventListener('click', () => switchTab('addresses'));
+  $('btnPassportEdit').addEventListener('click', () => switchTab('addresses'));
+
+  $('btnThemeToggle').addEventListener('click', () => {
+    state = { ...state, theme: state.theme === 'dark' ? 'light' : 'dark' };
+    saveState(state);
+    applyTheme(state.theme);
+  });
+
+  $('btnRefresh').addEventListener('click', () => refreshSchedule(true));
+
+  // Перемикачі періоду на Панелі 1
+  document.querySelectorAll('[data-day]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      dayTab = btn.dataset.day;
+      render();
+    });
+  });
+
+  // Планувальник вікон зі світлом
+  document.querySelectorAll('[data-dur]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      plannerDuration = Number(btn.dataset.dur) || 120;
+      render();
+    });
+  });
+
+  // Пошук адрес
+  $('citySelect').addEventListener('change', (e) => {
+    finder.cityId = Number(e.target.value) || 6;
+    finder.cityName = e.target.selectedOptions[0]?.textContent || 'м. Дніпро';
+    finder.street = null;
+    finder.house = null;
+    $('streetSearchInput').value = '';
+    $('houseSearchInput').value = '';
+    $('houseSearchInput').disabled = true;
+    $('addressResultCard').hidden = true;
+  });
+
+  $('streetSearchInput').addEventListener('input', (e) => triggerStreetSearch(e.target.value));
+  $('houseSearchInput').addEventListener('input', (e) => triggerHouseSearch(e.target.value));
+  $('houseSearchInput').addEventListener('focus', () => {
+    if (finder.street && finder.houseItems.length) $('houseSuggestions').hidden = false;
+  });
+
+  wireComboboxKeyboard(
+    $('streetSearchInput'),
+    $('streetSuggestions'),
+    () => finder.streetItems,
+    () => finder.streetHighlight,
+    (v) => {
+      finder.streetHighlight = v;
+      renderStreetSuggestions();
+    },
+    selectStreet,
+  );
+  wireComboboxKeyboard(
+    $('houseSearchInput'),
+    $('houseSuggestions'),
+    () => finder.houseItems,
+    () => finder.houseHighlight,
+    (v) => {
+      finder.houseHighlight = v;
+      renderHouseSuggestions();
+    },
+    selectHouse,
+  );
+
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#streetSearchInput') && !e.target.closest('#streetSuggestions')) {
+      $('streetSuggestions').hidden = true;
+    }
+    if (!e.target.closest('#houseSearchInput') && !e.target.closest('#houseSuggestions')) {
+      $('houseSuggestions').hidden = true;
+    }
+  });
+
+  $('labelPresetChips').querySelectorAll('[data-label]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      $('locationLabelInput').value = btn.dataset.label;
+    });
+  });
+
+  $('btnSaveAddress').addEventListener('click', () => {
+    if (!finder.street || !finder.house || !finder.resolved?.queue) return;
+    const label = $('locationLabelInput').value.trim() || 'Дім';
+    state = upsertLocation(state, {
+      label,
+      cityId: finder.cityId,
+      cityName: finder.cityName,
+      streetId: finder.street.id,
+      streetName: finder.street.value,
+      houseId: finder.house.id,
+      houseName: finder.house.value,
+      dsoId: finder.street.dsoId,
+      dsoShort: finder.street.dsoShort,
+      queue: finder.resolved.queue,
+    });
+    showToast(`Збережено: ${label} · Черга ${finder.resolved.queue}`);
+    switchTab('my');
+  });
+
+  $('btnManualQueueMode').addEventListener('click', () => {
+    manualMode = !manualMode;
+    $('addressLookupFlow').hidden = manualMode;
+    $('manualQueuePicker').hidden = !manualMode;
+    $('btnManualQueueMode').textContent = manualMode ? 'Пошук за вулицею' : 'Обрати чергу вручну';
+  });
+
+  $('manualDsoSelect').addEventListener('change', renderManualQueueGrid);
+  $('btnSaveManualQueue').addEventListener('click', () => {
+    const dsoId = Number($('manualDsoSelect').value) === 303 ? 303 : 301;
+    const label = $('manualLabelInput').value.trim() || `Черга ${manualQueueSelected}`;
+    state = upsertLocation(state, {
+      label,
+      cityId: finder.cityId,
+      cityName: finder.cityName,
+      dsoId,
+      dsoShort: dsoId === 303 ? 'ЦЕК' : 'ДТЕК ДнЕМ',
+      queue: manualQueueSelected,
+    });
+    showToast(`Збережено: ${label} (${manualQueueSelected})`);
+    switchTab('my');
+  });
+
+  // Матриця черг (Панель 3)
+  document.querySelectorAll('[data-dso]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      matrixDso = Number(btn.dataset.dso) || 301;
+      render();
+    });
+  });
+  document.querySelectorAll('[data-mday]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      matrixDayMode = btn.dataset.mday;
+      render();
+    });
+  });
+  $('matrixWeekdaySelect').addEventListener('change', (e) => {
+    matrixWeekday = Number(e.target.value) || 0;
+    render();
+  });
+  document.querySelectorAll('[data-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      matrixFilter = btn.dataset.filter;
+      render();
+    });
+  });
+
+  // Модальне вікно поширення / .ics
+  $('btnOpenShare').addEventListener('click', openShareModal);
+  $('btnPassportShare').addEventListener('click', openShareModal);
+  $('btnCloseShare').addEventListener('click', () => $('shareDialog').close());
+  $('shareDialog').addEventListener('click', (e) => {
+    if (e.target === $('shareDialog')) $('shareDialog').close();
+  });
+  $('btnCopyShareText').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText($('sharePreviewText').value);
+      showToast('Текст графіка скопійовано');
+    } catch {
+      $('sharePreviewText').select();
+      showToast('Виділено текст для копіювання');
+    }
+  });
+  $('btnNativeShare').addEventListener('click', async () => {
+    if (!navigator.share) return;
+    try {
+      await navigator.share({ title: 'Моє світло · Дніпро', text: $('sharePreviewText').value });
+    } catch {
+      /* cancelled */
+    }
+  });
+
+  const exportIcs = () => {
+    const active = getActiveLocation(state);
+    const ics = buildIcsCalendar(active, schedule, kyivNow().dateKey, state.lead);
+    downloadFile(`svitlo-${active.queue}.ics`, ics, 'text/calendar;charset=utf-8');
+    showToast('Файл календаря .ics завантажено');
+  };
+  $('btnDownloadIcs').addEventListener('click', exportIcs);
+  $('btnPassportIcs').addEventListener('click', exportIcs);
+
+  // Налаштування сповіщень та бекапу
+  const syncSettingsUi = () => {
+    $('notifyToggle').checked = state.notifyOutage;
+    $('notifyRestoreToggle').checked = state.notifyRestore;
+    $('notifyLeadGroup').querySelectorAll('[data-lead]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(Number(b.dataset.lead) === state.lead));
+    });
+  };
+  $('btnOpenSettings').addEventListener('click', () => {
+    syncSettingsUi();
+    $('settingsDialog').showModal();
+  });
+  $('btnCloseSettings').addEventListener('click', () => $('settingsDialog').close());
+  $('settingsDialog').addEventListener('click', (e) => {
+    if (e.target === $('settingsDialog')) $('settingsDialog').close();
+  });
+
+  const ensureNotifyPerm = async () => {
+    if (!('Notification' in window)) {
+      showToast('Браузер не підтримує сповіщення');
+      return false;
+    }
+    if (Notification.permission === 'granted') return true;
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') {
+      showToast('Доступ до сповіщень заборонено в налаштуваннях браузера');
+      return false;
+    }
+    return true;
+  };
+
+  $('notifyToggle').addEventListener('change', async (e) => {
+    if (e.target.checked && !(await ensureNotifyPerm())) {
+      e.target.checked = false;
+      return;
+    }
+    state = { ...state, notifyOutage: e.target.checked };
+    saveState(state);
+  });
+
+  $('notifyRestoreToggle').addEventListener('change', async (e) => {
+    if (e.target.checked && !(await ensureNotifyPerm())) {
+      e.target.checked = false;
+      return;
+    }
+    state = { ...state, notifyRestore: e.target.checked };
+    saveState(state);
+  });
+
+  $('notifyLeadGroup').querySelectorAll('[data-lead]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state = { ...state, lead: Number(btn.dataset.lead) || 15 };
+      saveState(state);
+      syncSettingsUi();
+    });
+  });
+
+  $('btnTestNotification').addEventListener('click', async () => {
+    if (!(await ensureNotifyPerm())) return;
+    const active = getActiveLocation(state);
+    new Notification('Моє світло · Дніпро', {
+      body: `Тестове сповіщення для «${active.label}» (Черга ${active.queue})`,
+      icon: 'icon-192.png',
+    });
+    showToast('Тестове сповіщення надіслано');
+  });
+
+  $('btnExportBackup').addEventListener('click', () => {
+    downloadFile('moye-svitlo-backup.json', exportBackupJson(state), 'application/json;charset=utf-8');
+    showToast('Резервну копію збережено');
+  });
+
+  $('importBackupInput').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      state = importBackupJson(state, text);
+      applyTheme(state.theme);
+      syncSettingsUi();
+      render();
+      showToast(`Імпортовано локацій: ${state.locations.length}`);
+    } catch (err) {
+      showToast(err.message || 'Помилка імпорту файлу');
+    } finally {
+      e.target.value = '';
+    }
+  });
+
+  // PWA install prompt
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    $('installAppBtn').hidden = false;
+  });
+  $('installAppBtn').addEventListener('click', async () => {
+    if (!deferredInstallPrompt) return;
+    deferredInstallPrompt.prompt();
+    await deferredInstallPrompt.userChoice;
+    deferredInstallPrompt = null;
+    $('installAppBtn').hidden = true;
+  });
+}
+
+async function populateCities() {
+  const cities = await searchCities('Дніп');
+  if (!cities.length) return;
+  const sel = $('citySelect');
+  sel.innerHTML = '';
+  for (const c of cities) {
+    const opt = document.createElement('option');
+    opt.value = String(c.id);
+    opt.textContent = c.value;
+    if (Number(c.id) === 6) opt.selected = true;
+    sel.append(opt);
+  }
+}
+
+async function boot() {
+  applyTheme(state.theme);
+  initPopularStreets();
+  initEvents();
+
+  const params = new URLSearchParams(location.search);
+  const urlQueue = params.get('queue');
+  if (urlQueue && !state.locations.some((l) => l.queue === urlQueue)) {
+    state = upsertLocation(state, { label: `Черга ${urlQueue}`, dsoId: 301, dsoShort: 'ДТЕК ДнЕМ', queue: urlQueue });
+  }
+  const urlTab = params.get('tab');
+  switchTab(urlTab || 'my', false);
+
+  await refreshSchedule(false);
+  populateCities();
+
+  let lastMin = kyivNow().mins;
   setInterval(() => {
     const m = kyivNow().mins;
-    if (m !== lastMin) { lastMin = m; if (!sheet.open) render(); }
+    if (m !== lastMin) {
+      lastMin = m;
+      render();
+    }
   }, 10000);
-  setInterval(() => { if (!document.hidden) loadAuto(); }, 5 * 60 * 1000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); loadAuto(); } });
+
+  setInterval(() => {
+    if (!document.hidden) refreshSchedule(false);
+  }, 5 * 60 * 1000);
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      render();
+      refreshSchedule(false);
+    }
+  });
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
-})();
+}
+
+boot();

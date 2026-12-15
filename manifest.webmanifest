@@ -1,16 +1,36 @@
 {
-  "name": "Моє світло",
-  "short_name": "Світло",
-  "description": "Особистий трекер графіка відключень світла ДТЕК Дніпровські електромережі",
+  "name": "Моє світло · Дніпро",
+  "short_name": "Моє світло",
+  "description": "Моніторинг наявності світла, графіків черг ДТЕК ДнЕМ та ЦЕК і пошук за індивідуальними адресами в м. Дніпро.",
   "lang": "uk",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#0b0c0e",
-  "theme_color": "#0b0c0e",
+  "background_color": "#0c0e12",
+  "theme_color": "#0c0e12",
   "icons": [
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
     { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "shortcuts": [
+    {
+      "name": "Моє світло",
+      "short_name": "Статус",
+      "url": "./?tab=my",
+      "icons": [{ "src": "icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Пошук за адресою",
+      "short_name": "Адреси",
+      "url": "./?tab=addresses",
+      "icons": [{ "src": "icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Усі графіки",
+      "short_name": "Графіки",
+      "url": "./?tab=schedules",
+      "icons": [{ "src": "icon-192.png", "sizes": "192x192" }]
+    }
   ]
 }
