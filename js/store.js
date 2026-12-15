@@ -4,6 +4,7 @@ const SCHEDULE_CACHE_KEY = 'moye-svitlo-schedule-cache';
 
 const DEFAULT_STATE = {
   theme: 'dark',
+  apiBaseUrl: '',
   activeId: '',
   locations: [],
   notifyOutage: false,
@@ -44,8 +45,9 @@ export function loadState() {
     parsed = null;
   }
 
+  const urlApi = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('api') : null;
+
   if (!parsed || typeof parsed !== 'object') {
-    // Міграція попередніх налаштувань moye-svitlo
     const migrated = { ...DEFAULT_STATE };
     try {
       const legacy = JSON.parse(localStorage.getItem(LEGACY_KEY) || 'null');
@@ -69,6 +71,7 @@ export function loadState() {
     } catch {
       /* ignore legacy parse errors */
     }
+    if (urlApi) migrated.apiBaseUrl = urlApi.replace(/\/+$/, '');
     saveState(migrated);
     return migrated;
   }
@@ -81,8 +84,13 @@ export function loadState() {
     ? parsed.activeId
     : (locations[0]?.id || '');
 
+  const apiBaseUrl = urlApi
+    ? urlApi.replace(/\/+$/, '')
+    : String(parsed.apiBaseUrl || '').trim().replace(/\/+$/, '');
+
   return {
     theme: parsed.theme === 'light' ? 'light' : 'dark',
+    apiBaseUrl,
     activeId,
     locations,
     notifyOutage: !!parsed.notifyOutage,
@@ -169,6 +177,7 @@ export function exportBackupJson(state) {
       version: 5,
       exportedAt: new Date().toISOString(),
       theme: state.theme,
+      apiBaseUrl: state.apiBaseUrl,
       notifyOutage: state.notifyOutage,
       notifyRestore: state.notifyRestore,
       lead: state.lead,
@@ -191,6 +200,7 @@ export function importBackupJson(state, rawText) {
   const next = {
     ...state,
     theme: parsed.theme === 'light' ? 'light' : state.theme,
+    apiBaseUrl: typeof parsed.apiBaseUrl === 'string' ? parsed.apiBaseUrl : state.apiBaseUrl,
     notifyOutage: typeof parsed.notifyOutage === 'boolean' ? parsed.notifyOutage : state.notifyOutage,
     notifyRestore: typeof parsed.notifyRestore === 'boolean' ? parsed.notifyRestore : state.notifyRestore,
     lead: [10, 15, 30, 60].includes(Number(parsed.lead)) ? Number(parsed.lead) : state.lead,

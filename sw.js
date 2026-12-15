@@ -1,15 +1,16 @@
-const CACHE = 'moye-svitlo-v5';
+const CACHE = 'moye-svitlo-v6';
 const FILES = [
   './',
   'index.html',
-  'style.css?v=5',
-  'app.js?v=5',
+  'style.css?v=6',
+  'app.js?v=6',
   'js/time.js',
   'js/api.js',
   'js/store.js',
   'js/planner.js',
   'js/ring.js',
   'data/schedule.json',
+  'data/oblast-cities.json',
   'data/dnipro-addresses.json',
   'manifest.webmanifest',
   'icon.svg',
@@ -37,9 +38,15 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  if (e.request.method !== 'GET') return;
 
-  // Запити до живого API не кешуємо в SW; при втраті мережі повертаємо охайний JSON-фолбек
+  // Живі дані ДТЕК з raw.githubusercontent.com не кешуємо назавжди
+  if (url.hostname === 'raw.githubusercontent.com') {
+    return;
+  }
+
+  if (url.origin !== location.origin) return;
+
   if (url.pathname.includes('/api/')) {
     e.respondWith(
       fetch(e.request).catch(

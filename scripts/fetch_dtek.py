@@ -31,6 +31,7 @@ YASNO_PROBABLE_URL = (
     "https://app.yasno.ua/api/blackout-service/public/shutdowns"
     "/probable-outages?regionId={region_id}&dsoId={dso_id}"
 )
+DTEK_NOTICE_URL = "https://raw.githubusercontent.com/mrkaktuz/outages-data/data/dtek-dnem.json"
 
 REGION_ID = 3  # Дніпропетровська область / м. Дніпро
 OPERATORS = {
@@ -222,6 +223,27 @@ def normalize_yasno_operator(
     }
 
 
+def fetch_dtek_notice(timeout: int = 10) -> dict | None:
+    """Забирає актуальний банер «Увага» зі сторінки ДТЕК ДнЕМ (CC BY 4.0 фід)."""
+    try:
+        raw = _fetch_json(DTEK_NOTICE_URL, timeout=timeout)
+    except Exception:
+        return None
+    if not isinstance(raw, dict):
+        return None
+    notice = raw.get("notice")
+    if not isinstance(notice, dict) or not str(notice.get("text") or "").strip():
+        return None
+    status_obj = raw.get("status") if isinstance(raw.get("status"), dict) else {}
+    return {
+        "text": str(notice.get("text") or "").strip(),
+        "fetchedAt": str(notice.get("fetchedAt") or ""),
+        "sourceUpdatedAt": str(status_obj.get("sourceUpdatedAt") or ""),
+        "sourceUrl": URL,
+        "attribution": "mrkaktuz/outages-data (CC BY 4.0)",
+    }
+
+
 def fetch_yasno_schedule(timeout: int = 15) -> dict | None:
     """Забирає та нормалізує графіки ДТЕК ДнЕМ (301) та ЦЕК (303) з API YASNO."""
     operators_out: dict[str, dict] = {}
@@ -248,9 +270,12 @@ def fetch_yasno_schedule(timeout: int = 15) -> dict | None:
     if not primary or (not primary["days"] and not primary["probable"]):
         return None
 
+    notice = fetch_dtek_notice(timeout=10)
+
     return {
         "source": YASNO_SOURCE,
         "dtek_updated": primary["updated"],
+        "dtek_notice": notice,
         "days": primary["days"],
         "statuses": primary["statuses"],
         "probable": primary["probable"],

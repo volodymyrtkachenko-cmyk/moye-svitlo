@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Локальний HTTP-сервер і проксі до публічного API YASNO для «Моє світло · Дніпро».
+"""Локальний HTTP-сервер і проксі до публічного API YASNO для «Моє світло · Дніпро та область».
 
 Запуск:
   python3 server.py --port 8080
@@ -47,9 +47,13 @@ STREET_PREFIX_RE = re.compile(
     re.IGNORECASE | re.UNICODE,
 )
 
+CITY_PREFIX_RE = re.compile(
+    r"^(?:м\.|с\.|смт\.?|с-ще|тг|сільська\s+рада|селищна\s+рада|сщ/рада|міська\s+рада)\s+",
+    re.IGNORECASE | re.UNICODE,
+)
+
 APOSTROPHES_RE = re.compile(r"[’ʼ`ʹ]")
 
-# Забезпечуємо коректні MIME-типи для ES-модулів, PWA і SVG
 mimetypes.add_type("application/javascript; charset=utf-8", ".js")
 mimetypes.add_type("application/javascript; charset=utf-8", ".mjs")
 mimetypes.add_type("application/manifest+json; charset=utf-8", ".webmanifest")
@@ -86,10 +90,48 @@ TTL_SCHEDULE = 120.0
 TTL_LOOKUP = 900.0
 TTL_GROUP = 3600.0
 
+OBLAST_CITIES: list[dict] = []
+CITY_BY_ID: dict[int, dict] = {}
+
+
+def reload_oblast_cities() -> None:
+    global OBLAST_CITIES, CITY_BY_ID
+    path = ROOT_DIR / "data" / "oblast-cities.json"
+    if not path.exists():
+        OBLAST_CITIES = []
+        CITY_BY_ID = {}
+        return
+    try:
+        raw = json.loads(path.read_text("utf-8"))
+        cities = raw.get("cities") if isinstance(raw, dict) else []
+        OBLAST_CITIES = [c for c in cities if isinstance(c, dict) and "id" in c and "value" in c]
+        by_id: dict[int, dict] = {}
+        for c in OBLAST_CITIES:
+            by_id[int(c["id"])] = c
+            for sid in c.get("dso301Ids") or []:
+                by_id.setdefault(int(sid), c)
+            for sid in c.get("dso303Ids") or []:
+                by_id.setdefault(int(sid), c)
+        CITY_BY_ID = by_id
+    except Exception:
+        OBLAST_CITIES = []
+        CITY_BY_ID = {}
+
+
+reload_oblast_cities()
+
 
 def normalize_text(text: str) -> str:
     cleaned = APOSTROPHES_RE.sub("'", str(text or ""))
     return " ".join(cleaned.strip().split())
+
+
+def normalize_city_search(text: str) -> str:
+    s = normalize_text(text).translate(LOOKALIKES).casefold()
+    s = s.replace('"', "").replace("«", "").replace("»", "")
+    s = CITY_PREFIX_RE.sub("", s).strip()
+    s = s.replace("підгородне", "підгороднє").replace("подгороднее", "підгороднє").replace("подгородное", "підгороднє")
+    return s
 
 
 def normalize_house_query(query: str) -> str:
@@ -148,19 +190,29 @@ def yasno_get_json(path: str, params: dict | None = None, timeout: float = 10.0)
     if params:
         qs = urllib.parse.urlencode(params)
         url = f"{url}?{qs}"
-    req = urllib.request.Request(
-        url,
-        headers={
-            "Accept": "application/json",
-            "User-Agent": "MoyeSvitloDniproServer/2.0",
-        },
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            body = resp.read().decode("utf-8")
-            return resp.status, json.loads(body)
-    except urllib.error.HTTPError as err:
-        return err.code, None
+    for attempt in range(2):
+        req = urllib.request.Request(
+            url,
+            headers={
+                "Accept": "application/json",
+                "User-Agent": "MoyeSvitloDniproServer/2.1",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                body = resp.read().decode("utf-8")
+                return resp.status, json.loads(body)
+        except urllib.error.HTTPError as err:
+            if err.code >= 500 and attempt == 0:
+                time.sleep(0.3)
+                continue
+            return err.code, None
+        except Exception:
+            if attempt == 0:
+                time.sleep(0.3)
+                continue
+            raise
+    return 502, None
 
 
 def get_schedule_data() -> dict:
@@ -182,6 +234,30 @@ def get_schedule_data() -> dict:
 
 
 def get_cities_data(query: str) -> list[dict]:
+    if OBLAST_CITIES:
+        q_norm = normalize_city_search(query)
+        if not q_norm:
+            return OBLAST_CITIES[:30]
+
+        scored: list[tuple[int, int, dict]] = []
+        for idx, c in enumerate(OBLAST_CITIES):
+            candidates = [c["value"], *(c.get("aliases") or [])]
+            best_rank = None
+            for cand in candidates:
+                c_norm = normalize_city_search(cand)
+                if c_norm == q_norm:
+                    best_rank = 0
+                    break
+                if c_norm.startswith(q_norm):
+                    best_rank = 1 if best_rank is None else min(best_rank, 1)
+                elif q_norm in c_norm or q_norm in normalize_text(cand).translate(LOOKALIKES).casefold():
+                    best_rank = 2 if best_rank is None else min(best_rank, 2)
+            if best_rank is not None:
+                scored.append((best_rank, idx, c))
+        scored.sort(key=lambda x: (x[0], x[1]))
+        return [x[2] for x in scored[:30]]
+
+    # Резерв на живий YASNO пошук, якщо довідник області ще не згенерований
     q = normalize_text(query) or "Дніп"
     cache_key = f"cities:{q.casefold()}"
     cached = CACHE.get(cache_key)
@@ -192,71 +268,121 @@ def get_cities_data(query: str) -> list[dict]:
         {"regionId": REGION_ID, "dsoId": 301, "query": q},
     )
     items = data if status == 200 and isinstance(data, list) else []
-    dnipro_entry = {"id": DEFAULT_CITY_ID, "value": DEFAULT_CITY_NAME}
+    dnipro_entry = {"id": DEFAULT_CITY_ID, "value": DEFAULT_CITY_NAME, "dso301Ids": [6], "dso303Ids": [6]}
     has_dnipro = any(int(item.get("id", 0)) == DEFAULT_CITY_ID for item in items if isinstance(item, dict))
     if not has_dnipro and ("дніп" in q.casefold() or not query.strip()):
         items = [dnipro_entry, *items]
-    else:
-        items.sort(key=lambda x: (0 if int(x.get("id", 0)) == DEFAULT_CITY_ID else 1, str(x.get("value", ""))))
     CACHE.set(cache_key, items, TTL_LOOKUP)
     return items
 
 
-def get_streets_data(city_id: int, raw_query: str, dso_filter: str = "all") -> list[dict]:
+def _parse_csv_ints(raw: str | None, limit: int) -> list[int]:
+    if not raw:
+        return []
+    out: list[int] = []
+    for part in str(raw).split(","):
+        p = part.strip()
+        if not p:
+            continue
+        try:
+            v = int(p)
+            if v not in out:
+                out.append(v)
+        except ValueError:
+            continue
+        if len(out) >= limit:
+            break
+    return out
+
+
+def get_streets_data(
+    city_id: int,
+    raw_query: str,
+    dso_filter: str = "all",
+    city_ids_301: list[int] | None = None,
+    city_ids_303: list[int] | None = None,
+) -> list[dict]:
     queries = extract_street_queries(raw_query)
     if not queries:
         return []
-    dso_ids = [301, 303] if dso_filter == "all" else [int(dso_filter)]
-    cache_key = f"streets:{city_id}:{dso_filter}:{normalize_text(raw_query).casefold()}"
+
+    city_entry = CITY_BY_ID.get(city_id)
+    ids301 = (city_ids_301 or [])[:3]
+    ids303 = (city_ids_303 or [])[:2]
+
+    if not ids301 and not ids303:
+        if city_entry:
+            ids301 = [int(x) for x in (city_entry.get("dso301Ids") or [])[:3]]
+            ids303 = [int(x) for x in (city_entry.get("dso303Ids") or [])[:2]]
+        else:
+            ids301 = [city_id]
+            ids303 = [city_id]
+
+    if dso_filter == "301":
+        ids303 = []
+    elif dso_filter == "303":
+        ids301 = []
+
+    cache_key = (
+        f"streets:{city_id}:{ids301}:{ids303}:{dso_filter}:"
+        f"{normalize_text(raw_query).casefold()}"
+    )
     cached = CACHE.get(cache_key)
     if cached is not None:
         return cached
 
     primary_query = queries[0]
-    tasks = []
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for dso_id in dso_ids:
-            tasks.append((
-                dso_id,
-                pool.submit(
-                    yasno_get_json,
-                    "/addresses/v2/streets",
-                    {"regionId": REGION_ID, "cityId": city_id, "dsoId": dso_id, "query": primary_query},
-                ),
-            ))
-            # Якщо запит короткий або переклад на латинку-двійник — робимо ще варіант із lookalike-заміною
-            alt_query = primary_query.translate(LOOKALIKES)
-            if alt_query != primary_query:
-                tasks.append((
+    alt_query = primary_query.translate(LOOKALIKES)
+    query_variants = [primary_query] + ([alt_query] if alt_query != primary_query else [])
+
+    targets: list[tuple[int, int, str]] = []
+    for cid in ids301:
+        for qv in query_variants:
+            targets.append((301, cid, qv))
+    for cid in ids303:
+        for qv in query_variants:
+            targets.append((303, cid, qv))
+
+    dedup: dict[tuple[int, int], dict] = {}
+    if targets:
+        with ThreadPoolExecutor(max_workers=min(6, len(targets))) as pool:
+            tasks = [
+                (
                     dso_id,
+                    cid,
                     pool.submit(
                         yasno_get_json,
                         "/addresses/v2/streets",
-                        {"regionId": REGION_ID, "cityId": city_id, "dsoId": dso_id, "query": alt_query},
+                        {"regionId": REGION_ID, "cityId": cid, "dsoId": dso_id, "query": qv},
                     ),
-                ))
-
-        dedup: dict[tuple[int, int], dict] = {}
-        for dso_id, fut in tasks:
-            status, rows = fut.result()
-            if status != 200 or not isinstance(rows, list):
-                continue
-            meta = OPERATORS.get(dso_id, {"id": dso_id, "short": f"DSO {dso_id}", "name": f"ОСР {dso_id}"})
-            for row in rows:
-                if not isinstance(row, dict) or "id" not in row or "value" not in row:
+                )
+                for dso_id, cid, qv in targets
+            ]
+            for dso_id, cid, fut in tasks:
+                try:
+                    status, rows = fut.result()
+                except Exception:
                     continue
-                val = str(row["value"]).strip()
-                if not _street_matches_tokens(val, raw_query):
+                if status != 200 or not isinstance(rows, list):
                     continue
-                key = (dso_id, int(row["id"]))
-                if key not in dedup:
-                    dedup[key] = {
-                        "id": int(row["id"]),
-                        "value": val,
-                        "dsoId": dso_id,
-                        "dsoShort": meta["short"],
-                        "dsoName": meta["name"],
-                    }
+                meta = OPERATORS.get(dso_id, {"id": dso_id, "short": f"DSO {dso_id}", "name": f"ОСР {dso_id}"})
+                for row in rows:
+                    if not isinstance(row, dict) or "id" not in row or "value" not in row:
+                        continue
+                    val = str(row["value"]).strip()
+                    if not _street_matches_tokens(val, raw_query):
+                        continue
+                    sid = int(row["id"])
+                    key = (dso_id, sid)
+                    if key not in dedup:
+                        dedup[key] = {
+                            "id": sid,
+                            "cityId": cid,
+                            "value": val,
+                            "dsoId": dso_id,
+                            "dsoShort": meta["short"],
+                            "dsoName": meta["name"],
+                        }
 
     stripped_cf = strip_street_prefixes(raw_query).translate(LOOKALIKES).casefold()
 
@@ -364,14 +490,21 @@ class SvitloHandler(SimpleHTTPRequestHandler):
 
     def end_headers(self) -> None:
         path = urllib.parse.urlparse(self.path).path
+        if path.startswith("/api/"):
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
         if path.startswith("/api/") or path.endswith((".html", ".js", ".css", ".json", ".webmanifest")) or path == "/":
             self.send_header("Cache-Control", "no-store, must-revalidate")
         super().end_headers()
 
     def log_message(self, format: str, *args) -> None:
-        # Тихий лог для статики; помилки все одно виводимо
         if args and len(args) >= 2 and str(args[1]).startswith(("4", "5")):
             super().log_message(format, *args)
+
+    def do_OPTIONS(self) -> None:
+        self.send_response(HTTPStatus.NO_CONTENT)
+        self.end_headers()
 
     def _send_json(self, payload: object, status: int = HTTPStatus.OK) -> None:
         raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -406,6 +539,7 @@ class SvitloHandler(SimpleHTTPRequestHandler):
                     "ok": True,
                     "mode": "live",
                     "regionId": REGION_ID,
+                    "oblastCitiesCount": len(OBLAST_CITIES),
                     "defaultCity": {"id": DEFAULT_CITY_ID, "value": DEFAULT_CITY_NAME},
                 })
                 return
@@ -420,12 +554,22 @@ class SvitloHandler(SimpleHTTPRequestHandler):
                 return
 
             if path == "/api/streets":
-                city_id = self._int_param(qs, "cityId", DEFAULT_CITY_ID)
+                city_id = self._int_param(qs, "cityId", DEFAULT_CITY_ID) or DEFAULT_CITY_ID
+                ids_301 = _parse_csv_ints((qs.get("cityIds301") or [None])[0], 3)
+                ids_303 = _parse_csv_ints((qs.get("cityIds303") or [None])[0], 2)
                 q = (qs.get("q") or [""])[0]
                 dso = (qs.get("dso") or ["all"])[0]
                 if dso not in ("all", "301", "303"):
                     dso = "all"
-                self._send_json({"items": get_streets_data(city_id or DEFAULT_CITY_ID, q, dso)})
+                self._send_json({
+                    "items": get_streets_data(
+                        city_id,
+                        q,
+                        dso,
+                        city_ids_301=ids_301 or None,
+                        city_ids_303=ids_303 or None,
+                    )
+                })
                 return
 
             if path == "/api/houses":
@@ -462,13 +606,13 @@ def create_server(host: str = "0.0.0.0", port: int = 8080, directory: str | None
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Моє світло · Дніпро — локальний сервер і API-проксі")
+    ap = argparse.ArgumentParser(description="Моє світло · Дніпро та область — локальний сервер і API-проксі")
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=8080)
     args = ap.parse_args()
 
     srv = create_server(args.host, args.port)
-    print(f"Моє світло · Дніпро запущено на http://localhost:{srv.server_address[1]}", flush=True)
+    print(f"Моє світло · Дніпропетровщина запущено на http://localhost:{srv.server_address[1]}", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

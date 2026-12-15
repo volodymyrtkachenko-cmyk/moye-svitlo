@@ -3,16 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Моє світло · Дніпро — Графіки ДТЕК та пошук за адресою</title>
-  <meta name="description" content="Сучасний моніторинг наявності світла у м. Дніпро (ДТЕК Дніпровські електромережі та ЦЕК): погодинні графіки, статус у реальному часі, пошук за вулицею та будинком, планування вікон без відключень.">
+  <title>Моє світло · Дніпро та область — Графіки ДТЕК і пошук за адресою</title>
+  <meta name="description" content="Моніторинг наявності світла у м. Дніпро та по всій Дніпропетровській області (ДТЕК ДнЕМ та ЦЕК): погодинні графіки, живі повідомлення сайту ДТЕК, пошук за містом, вулицею та будинком.">
   <meta name="theme-color" content="#0c0e12" id="themeColorMeta">
   <meta name="color-scheme" content="dark light">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Моє світло">
-  <meta property="og:title" content="Моє світло · Дніпро — Графіки ДТЕК та пошук за адресою">
-  <meta property="og:description" content="Актуальний статус електропостачання в Дніпрі, індивідуальні адреси ДТЕК ДнЕМ та ЦЕК, зворотний відлік і планувальник вікон зі світлом.">
+  <meta property="og:title" content="Моє світло · Дніпро та область — Графіки ДТЕК і пошук за адресою">
+  <meta property="og:description" content="Актуальний статус електропостачання в Дніпрі, Підгородньому та всій області, живий банер ДТЕК, погодинний графік і планувальник вікон зі світлом.">
   <meta property="og:type" content="website">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -20,7 +20,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Manrope:wght@500;600;700;800&display=swap">
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="style.css?v=6">
 </head>
 <body data-state="none">
   <div class="app-shell">
@@ -33,7 +33,7 @@
           </svg>
         </div>
         <div class="brand-titles">
-          <h1 id="appTitle">Моє світло <span class="brand-city">м. Дніпро</span></h1>
+          <h1 id="appTitle">Моє світло <span class="brand-city">Дніпро та область</span></h1>
         </div>
       </div>
 
@@ -61,7 +61,7 @@
             <circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
           </svg>
         </button>
-        <button class="icon-btn" id="btnOpenSettings" type="button" aria-label="Сповіщення та резервні копії">
+        <button class="icon-btn" id="btnOpenSettings" type="button" aria-label="Сповіщення, API та резервні копії">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>
           </svg>
@@ -91,10 +91,10 @@
 
     <div class="banner" id="onboardingBanner" hidden>
       <div class="banner-text">
-        <strong>Додай свою адресу в Дніпрі</strong>
-        <span>Дізнайся точну чергу ДТЕК ДнЕМ чи ЦЕК для свого будинку та відстежуй кілька локацій водночас.</span>
+        <strong>Додай свою адресу (Дніпро, Підгороднє, область)</strong>
+        <span>Обери місто чи село, вулицю й будинок, щоб бачити точну чергу ДТЕК ДнЕМ чи ЦЕК та повідомлення сайту ДТЕК.</span>
       </div>
-      <button class="btn btn-primary btn-sm" id="btnOnboardingGo" type="button">Знайти адресу</button>
+      <button class="btn btn-primary btn-sm" id="btnOnboardingGo" type="button">Додати адресу</button>
     </div>
 
     <section class="locations-bar" id="locationsBar" aria-label="Збережені локації">
@@ -189,6 +189,22 @@
         </div>
 
         <div class="col-stack">
+          <section class="card dtek-live-card" id="dtekLiveCard">
+            <div class="dtek-live-head">
+              <h2 class="card-title">Що зараз показує сайт ДТЕК ДнЕМ</h2>
+              <div class="dtek-live-badges">
+                <span class="badge is-emergency" id="dtekEmergencyPill" hidden>Аварійні / ГАВ</span>
+                <span class="badge mono" id="dtekLiveBadge">Перевірка…</span>
+              </div>
+            </div>
+            <p class="dtek-notice-text" id="dtekNoticeText">Завантажуємо актуальне повідомлення зі сторінки dtek-dnem.com.ua…</p>
+            <div class="dtek-area-alert is-calm" id="dtekAreaAlert" hidden></div>
+            <div class="dtek-live-foot">
+              <button class="btn btn-sm" id="btnCheckDtekDirect" type="button">Перевірити локальні аварії мого будинку на ДТЕК ↗</button>
+              <span class="field-hint">Офіційний сайт: dtek-dnem.com.ua</span>
+            </div>
+          </section>
+
           <section class="card">
             <div class="card-header">
               <div class="seg-control" role="group" aria-label="Вибір періоду графіка">
@@ -247,23 +263,33 @@
       <div class="addresses-grid">
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">Пошук за індивідуальною адресою</h2>
+            <h2 class="card-title">Пошук адреси по Дніпропетровській області</h2>
             <button class="btn btn-sm" id="btnManualQueueMode" type="button">Обрати чергу вручну</button>
+          </div>
+
+          <div class="proxy-notice" id="staticProxyNotice" hidden style="margin-bottom:14px">
+            <div>
+              <strong>Режим статичного сайту (GitHub Pages):</strong> без живого API-проксі автоматично шукаються популярні вулиці м. Дніпро, м. Підгороднє та основних міст із офлайн-знімка. Для повного пошуку <b>кожної вулиці та кожного будинку всієї області</b> розгорни безкоштовний проксі у 1 клік на Vercel або підключи свій API-сервер.
+            </div>
+            <div class="proxy-notice-actions">
+              <a class="btn btn-sm btn-primary" href="https://vercel.com/new/clone?repository-url=https://github.com/volodymyrtkachenko-cmyk/moye-svitlo" target="_blank" rel="noopener">Розгорнути на Vercel (1 клік) ↗</a>
+              <button class="btn btn-sm" id="btnOpenApiSettings" type="button">Вказати URL API-сервера</button>
+            </div>
           </div>
 
           <div id="addressLookupFlow" class="field-stack">
             <div class="field">
-              <label class="field-label" for="citySelect">Населений пункт</label>
-              <select class="select" id="citySelect">
-                <option value="6" selected>м. Дніпро</option>
-              </select>
+              <label class="field-label" for="citySearchInput">Населений пункт (уся Дніпропетровська область)</label>
+              <input class="input" id="citySearchInput" type="text" autocomplete="off" value="м. Дніпро" placeholder="Почни вводити: Підгороднє, Кривий Ріг, Павлоград…" role="combobox" aria-expanded="false" aria-controls="citySuggestions" aria-autocomplete="list">
+              <ul class="combobox-list" id="citySuggestions" role="listbox" hidden></ul>
+              <div class="chips-row" id="popularCitiesChips" aria-label="Популярні міста та громади області"></div>
             </div>
 
             <div class="field">
-              <label class="field-label" for="streetSearchInput">Вулиця, проспект або житломасив</label>
-              <input class="input" id="streetSearchInput" type="text" autocomplete="off" placeholder="Напр.: Яворницького, Слобожанський, Робоча…" role="combobox" aria-expanded="false" aria-controls="streetSuggestions" aria-autocomplete="list">
+              <label class="field-label" for="streetSearchInput">Вулиця, проспект, провулок або житломасив</label>
+              <input class="input" id="streetSearchInput" type="text" autocomplete="off" placeholder="Напр.: Центральна, Шосейна, Яворницького…" role="combobox" aria-expanded="false" aria-controls="streetSuggestions" aria-autocomplete="list">
               <ul class="combobox-list" id="streetSuggestions" role="listbox" hidden></ul>
-              <div class="chips-row" id="popularStreetsChips" aria-label="Популярні вулиці Дніпра"></div>
+              <div class="chips-row" id="popularStreetsChips" aria-label="Швидкий пошук вулиць"></div>
             </div>
 
             <div class="field">
@@ -286,7 +312,7 @@
                 <button class="quick-chip" type="button" data-label="Дім">Дім</button>
                 <button class="quick-chip" type="button" data-label="Офіс">Офіс</button>
                 <button class="quick-chip" type="button" data-label="Батьки">Батьки</button>
-                <button class="quick-chip" type="button" data-label="Кав'ярня">Кав'ярня</button>
+                <button class="quick-chip" type="button" data-label="Дача">Дача</button>
               </div>
               <div class="field">
                 <label class="field-label" for="locationLabelInput">Назва локації</label>
@@ -308,11 +334,27 @@
               <span class="field-label">Оберіть чергу</span>
               <div class="manual-grid" id="manualQueueGrid" role="radiogroup" aria-label="Ручний вибір черги"></div>
             </div>
-            <div class="field">
-              <label class="field-label" for="manualLabelInput">Назва локації (необов'язково)</label>
-              <input class="input" id="manualLabelInput" type="text" placeholder="Наприклад: Моя черга">
+            <div class="field-row-2">
+              <div class="field">
+                <label class="field-label" for="manualCityInput">Місто / село (необов'язково)</label>
+                <input class="input" id="manualCityInput" type="text" placeholder="м. Підгороднє">
+              </div>
+              <div class="field">
+                <label class="field-label" for="manualLabelInput">Назва локації</label>
+                <input class="input" id="manualLabelInput" type="text" placeholder="Дім">
+              </div>
             </div>
-            <button class="btn btn-primary" id="btnSaveManualQueue" type="button">Зберегти чергу</button>
+            <div class="field-row-2">
+              <div class="field">
+                <label class="field-label" for="manualStreetInput">Вулиця (необов'язково)</label>
+                <input class="input" id="manualStreetInput" type="text" placeholder="вул. Центральна">
+              </div>
+              <div class="field">
+                <label class="field-label" for="manualHouseInput">Будинок (необов'язково)</label>
+                <input class="input" id="manualHouseInput" type="text" placeholder="12">
+              </div>
+            </div>
+            <button class="btn btn-primary" id="btnSaveManualQueue" type="button">Зберегти адресу та чергу</button>
           </div>
         </div>
 
@@ -340,7 +382,7 @@
         <div class="pulse-card">
           <div class="pulse-label">Зі світлом зараз</div>
           <div class="pulse-value mono" id="pulseActiveQueues">—</div>
-          <div class="pulse-sub">черг у місті</div>
+          <div class="pulse-sub">черг в області</div>
         </div>
         <div class="pulse-card">
           <div class="pulse-label">Середньо зі світлом</div>
@@ -397,7 +439,7 @@
 
     <footer class="app-footer" id="footer">
       <span id="footerUpdated">Завантажую актуальні дані…</span>
-      <span>Неофіційний застосунок · Дані YASNO / ДТЕК ДнЕМ / ЦЕК · Налаштування лише у вашому браузері</span>
+      <span>Неофіційний застосунок · Дані ДТЕК ДнЕМ / ЦЕК / YASNO · Налаштування лише у вашому браузері</span>
     </footer>
 
   </div>
@@ -406,7 +448,7 @@
   <dialog id="settingsDialog" aria-labelledby="settingsTitle">
     <div class="dialog-body">
       <div class="dialog-head">
-        <h2 id="settingsTitle">Сповіщення та дані</h2>
+        <h2 id="settingsTitle">Сповіщення, API та дані</h2>
         <button class="icon-btn" id="btnCloseSettings" type="button" aria-label="Закрити">✕</button>
       </div>
 
@@ -431,6 +473,15 @@
       </div>
 
       <button class="btn" id="btnTestNotification" type="button">Надіслати тестове сповіщення</button>
+
+      <div style="border-top:1px solid var(--border);padding-top:14px;display:flex;flex-direction:column;gap:8px">
+        <label class="field-label" for="apiBaseUrlInput">API-сервер (для живого пошуку всіх адрес області)</label>
+        <input class="input" id="apiBaseUrlInput" type="url" placeholder="https://your-app.vercel.app (порожньо = поточний хост)">
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-sm btn-primary" id="btnSaveApiUrl" type="button">Підключити API</button>
+          <button class="btn btn-sm" id="btnClearApiUrl" type="button">Скинути</button>
+        </div>
+      </div>
 
       <div style="border-top:1px solid var(--border);padding-top:14px;display:flex;flex-direction:column;gap:10px">
         <span class="field-label">Резервна копія локацій (JSON)</span>
@@ -460,6 +511,6 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script type="module" src="app.js?v=5"></script>
+  <script type="module" src="app.js?v=6"></script>
 </body>
 </html>

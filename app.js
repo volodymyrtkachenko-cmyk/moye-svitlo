@@ -15,11 +15,13 @@ import {
 import {
   fetchSchedule,
   getApiMode,
+  normalizeCityKey,
   normalizeSchedulePayload,
   resolveGroup,
   searchCities,
   searchHouses,
   searchStreets,
+  setApiBaseUrl,
 } from './js/api.js';
 import {
   exportBackupJson,
@@ -49,35 +51,49 @@ import { drawDialRing } from './js/ring.js';
 
 const $ = (id) => document.getElementById(id);
 
-const POPULAR_DNIPRO_STREETS = [
-  'Яворницького',
-  'Слобожанський',
-  'Перемоги',
-  'Робоча',
-  'Калинова',
-  'Поля',
-  'Науки',
-  'Тополя',
-  'Титова',
+const POPULAR_CITIES = [
+  { id: 6, value: 'м. Дніпро', dso301Ids: [6], dso303Ids: [6] },
+  { id: 19, value: 'м. Підгороднє', dso301Ids: [19, 1033, 18], dso303Ids: [] },
+  { id: 10, value: 'м. Кривий Ріг', dso301Ids: [10], dso303Ids: [10] },
+  { id: 8, value: 'м. Кам’янське', dso301Ids: [8, 9], dso303Ids: [] },
+  { id: 15, value: 'м. Павлоград', dso301Ids: [15], dso303Ids: [7] },
+  { id: 12, value: 'м. Нікополь', dso301Ids: [12], dso303Ids: [] },
+  { id: 843, value: 'смт Слобожанське', dso301Ids: [843, 903, 982], dso303Ids: [] },
+  { id: 836, value: 'смт Обухівка', dso301Ids: [836, 986, 1050], dso303Ids: [12] },
 ];
 
+const POPULAR_STREETS_BY_CITY = {
+  6: ['Яворницького', 'Слобожанський', 'Перемоги', 'Робоча', 'Калинова', 'Поля', 'Науки', 'Тополя', 'Титова'],
+  19: ['Центральна', 'Шосейна', 'Партизанська', 'Кобзарська', 'Шевченка', 'Дніпровська', 'Кільченська', 'Миру'],
+  10: ['Університетський', 'Металургів', 'Поштовий', 'Володимира Великого'],
+  8: ['Свободи', 'Шевченка', 'Ювілейний'],
+  15: ['Центральна', 'Соборна', 'Дніпровська'],
+  843: ['Теплична', 'Слобожанська', 'Будівельників'],
+  836: ['Центральна', 'Некрасова', 'Поштова'],
+};
+
+const DNIPRO_RAION_CITIES = ['дніпро', 'підгороднє', 'слобожанське', 'обухівка', 'новоолександрівка'];
+
 let state = loadState();
+setApiBaseUrl(state.apiBaseUrl);
+
 let schedule = normalizeSchedulePayload(loadCachedSchedule());
 let activeTab = 'my';
-let dayTab = 'today'; // 'today' | 'tomorrow' | 'week'
+let dayTab = 'today';
 let plannerDuration = 120;
 let matrixDso = 301;
-let matrixDayMode = 'today'; // 'today' | 'tomorrow' | 'weekday'
+let matrixDayMode = 'today';
 let matrixWeekday = kyivNow().weekday;
-let matrixFilter = 'all'; // 'all' | 'on_now' | 'saved'
+let matrixFilter = 'all';
 let manualMode = false;
 let manualQueueSelected = '1.1';
 let deferredInstallPrompt = null;
 
 // Стан конструктора адреси
 const finder = {
-  cityId: 6,
-  cityName: 'м. Дніпро',
+  city: { id: 6, value: 'м. Дніпро', dso301Ids: [6], dso303Ids: [6], aliases: [] },
+  cityItems: [],
+  cityHighlight: -1,
   street: null,
   house: null,
   resolved: null,
@@ -123,7 +139,6 @@ function switchTab(tab, updateUrl = true) {
   render();
 }
 
-// ---------- Завантаження графіка ----------
 async function refreshSchedule(manual = false) {
   const btn = $('btnRefresh');
   btn.classList.add('is-spinning');
@@ -135,7 +150,7 @@ async function refreshSchedule(manual = false) {
   if (data) {
     schedule = data;
     saveCachedSchedule(data);
-    if (manual) showToast('Графік оновлено');
+    if (manual) showToast('Графік і статус ДТЕК оновлено');
   } else if (manual) {
     showToast('Не вдалося оновити. Показано збережені дані.');
   }
@@ -143,7 +158,6 @@ async function refreshSchedule(manual = false) {
   render();
 }
 
-// ---------- Рендер шапки та смуги локацій ----------
 function renderHeader(now) {
   $('kyivClock').textContent = now.label;
 
@@ -156,7 +170,7 @@ function renderHeader(now) {
     txt.textContent = 'Онлайн · API YASNO';
   } else if (mode === 'static') {
     badge.classList.add('is-static');
-    txt.textContent = 'Офлайн-знімок';
+    txt.textContent = 'Статичний режим';
   } else if (!schedule) {
     badge.classList.add('is-offline');
     txt.textContent = 'Немає зв’язку';
@@ -165,7 +179,6 @@ function renderHeader(now) {
     txt.textContent = 'Кеш браузера';
   }
 
-  // Оновлення футера
   const foot = $('footer');
   const updEl = $('footerUpdated');
   foot.classList.remove('is-stale');
@@ -191,7 +204,7 @@ function renderHeader(now) {
   }
 }
 
-function renderBanners(active, todayStatus) {
+function renderBanners(todayStatus) {
   const reg = $('regimeBanner');
   reg.hidden = true;
   reg.classList.remove('is-emergency', 'is-waiting');
@@ -199,13 +212,13 @@ function renderBanners(active, todayStatus) {
   if (todayStatus === 'EmergencyShutdowns') {
     reg.hidden = false;
     reg.classList.add('is-emergency');
-    $('regimeBannerTitle').textContent = 'Екстрені / аварійні відключення у м. Дніпро';
+    $('regimeBannerTitle').textContent = 'Екстрені / аварійні відключення по області';
     $('regimeBannerSub').textContent = 'За даними оператора діють аварійні обмеження — погодинний графік може тимчасово не застосовуватись.';
   } else if (todayStatus === 'WaitingForSchedule') {
     reg.hidden = false;
     reg.classList.add('is-waiting');
     $('regimeBannerTitle').textContent = 'Графік на сьогодні оновлюється оператором';
-    $('regimeBannerSub').textContent = 'Поки немає підтвердженого розкладу, на екрані показано тижневий прогноз для вашої черги.';
+    $('regimeBannerSub').textContent = 'Поки немає підтвердженого розкладу, показано тижневий прогноз для вашої черги.';
   }
 
   $('onboardingBanner').hidden = state.locations.length > 0 || activeTab === 'addresses';
@@ -238,14 +251,79 @@ function renderLocationsBar(now) {
   }
 }
 
-// ---------- Рендер Панелі 1: Моє світло ----------
+// ---------- Живе повідомлення сайту ДТЕК ДнЕМ ----------
+function renderDtekLiveCard(active) {
+  const card = $('dtekLiveCard');
+  const notice = schedule?.dtek_notice;
+  const textEl = $('dtekNoticeText');
+  const badgeEl = $('dtekLiveBadge');
+  const emPill = $('dtekEmergencyPill');
+  const areaEl = $('dtekAreaAlert');
+
+  card.classList.remove('has-emergency');
+  emPill.hidden = true;
+  areaEl.hidden = true;
+  areaEl.classList.remove('is-calm');
+
+  if (!notice || !notice.text) {
+    badgeEl.textContent = schedule?.dtek_updated ? `ДТЕК: ${schedule.dtek_updated.replace(/\.\d{4}/, '')}` : 'Офіційний статус';
+    textEl.textContent = 'Актуальне повідомлення сайту ДТЕК ДнЕМ наразі завантажується або відсутнє. Використовуйте погодинний графік нижче.';
+    return;
+  }
+
+  textEl.textContent = notice.text;
+
+  // Час перевірки або оновлення
+  let timeLabel = '';
+  if (notice.fetchedAt) {
+    try {
+      const hm = new Intl.DateTimeFormat('uk-UA', {
+        timeZone: 'Europe/Kyiv',
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      }).format(new Date(notice.fetchedAt));
+      timeLabel = `Перевірено: ${hm}`;
+    } catch {
+      timeLabel = notice.sourceUpdatedAt || '';
+    }
+  } else if (notice.sourceUpdatedAt) {
+    timeLabel = `Оновлено: ${notice.sourceUpdatedAt.replace(/\.\d{4}/, '')}`;
+  }
+  badgeEl.textContent = timeLabel || 'Сайт ДТЕК ДнЕМ';
+
+  const lowNotice = notice.text.toLowerCase();
+  const hasEmergency = lowNotice.includes('аварійн') || lowNotice.includes('екстрені') || lowNotice.includes('гав');
+  if (hasEmergency) {
+    card.classList.add('has-emergency');
+    emPill.hidden = false;
+  }
+
+  // Перевіряємо збіг із містом чи районом активної локації
+  const cityCore = normalizeCityKey(active.cityName || 'м. Дніпро');
+  const mentionsCity = cityCore && lowNotice.includes(cityCore);
+  const mentionsDniproDistrict = lowNotice.includes('дніпровський район') && DNIPRO_RAION_CITIES.includes(cityCore);
+
+  if (hasEmergency && (mentionsCity || mentionsDniproDistrict)) {
+    areaEl.hidden = false;
+    areaEl.textContent = `Увага для «${active.cityName}»: сайт ДТЕК прямо згадує вашу територію у повідомленні про аварійні відключення — фактичний час знеструмлення може відрізнятися від графіка.`;
+  } else if (hasEmergency) {
+    areaEl.hidden = false;
+    areaEl.classList.add('is-calm');
+    areaEl.textContent = `Локація «${active.cityName}» не згадується окремо в переліку аварійних зон — орієнтуйтесь на графік черги ${active.queue}.`;
+  }
+}
+
+// ---------- Панель 1: Моє світло ----------
 function renderMyPanel(now, active) {
   const todayRes = resolveDaySlots(schedule, active.dsoId, active.queue, now.dateKey);
   const seqInfo = buildMultiDaySequence(schedule, active.dsoId, active.queue, now.dateKey, 3);
   const stInfo = getCurrentStatus(seqInfo.slots, now.mins, todayRes.status);
 
   document.body.dataset.state = stInfo.stateCls;
-  renderBanners(active, todayRes.status);
+  renderBanners(todayRes.status);
+  renderDtekLiveCard(active);
 
   $('heroKicker').textContent = active.isDemo ? `демо · черга ${active.queue}` : `${active.label} · ${active.queue}`;
   $('heroStateLabel').textContent = stInfo.stateName;
@@ -271,10 +349,9 @@ function renderMyPanel(now, active) {
     $('kpiOutageCount').textContent = '—';
   }
 
-  // Паспорт адреси
   $('passportTitle').textContent = active.isDemo ? `Черга ${active.queue}` : active.label;
   $('passportSubtitle').textContent = active.streetName
-    ? `${active.cityName}, ${active.streetName}, буд. ${active.houseName}`
+    ? `${active.cityName}, ${active.streetName}${active.houseName ? `, буд. ${active.houseName}` : ''}`
     : `${active.cityName} · Обрано чергу ${active.queue}${active.isDemo ? ' (демо)' : ''}`;
   $('passportOperator').textContent = active.dsoShort;
   $('passportQueue').textContent = active.queue;
@@ -285,7 +362,6 @@ function renderMyPanel(now, active) {
         ? 'Прогноз тижня'
         : 'Погодинний';
 
-  // Перемикачі доби лінійного графіка
   $('dayTabToday').setAttribute('aria-pressed', String(dayTab === 'today'));
   $('dayTabTomorrow').setAttribute('aria-pressed', String(dayTab === 'tomorrow'));
   $('dayTabWeek').setAttribute('aria-pressed', String(dayTab === 'week'));
@@ -428,12 +504,14 @@ function renderSmartPlanner(seqSlots, nowMins, todayKey) {
   }
 }
 
-// ---------- Рендер Панелі 2: Адреси ----------
+// ---------- Панель 2: Адреси (уся область) ----------
 function renderAddressesPanel(now) {
+  $('staticProxyNotice').hidden = getApiMode() === 'live';
+
   const list = $('savedLocationsList');
   list.innerHTML = '';
   if (!state.locations.length) {
-    list.innerHTML = '<div class="field-hint">Поки немає збережених адрес. Знайди свій будинок ліворуч або обери чергу вручну.</div>';
+    list.innerHTML = '<div class="field-hint">Поки немає збережених адрес. Обери населений пункт, вулицю та будинок ліворуч або вкажи чергу вручну.</div>';
   } else {
     for (const loc of state.locations) {
       const seqInfo = buildMultiDaySequence(schedule, loc.dsoId, loc.queue, now.dateKey, 2);
@@ -443,7 +521,7 @@ function renderAddressesPanel(now) {
       const card = document.createElement('div');
       card.className = 'saved-card' + (loc.id === state.activeId ? ' is-active' : '');
       const addrLine = loc.streetName
-        ? `${loc.cityName}, ${loc.streetName}, буд. ${loc.houseName} · ${loc.dsoShort} · Черга ${loc.queue}`
+        ? `${loc.cityName}, ${loc.streetName}${loc.houseName ? `, буд. ${loc.houseName}` : ''} · ${loc.dsoShort} · Черга ${loc.queue}`
         : `${loc.cityName} · ${loc.dsoShort} · Черга ${loc.queue}`;
 
       card.innerHTML =
@@ -475,7 +553,6 @@ function renderAddressesPanel(now) {
     }
   }
 
-  // Порівняння локацій на 24 години
   const comp = $('comparisonTimeline');
   comp.innerHTML = '';
   const itemsToCompare = state.locations.length ? state.locations : [getActiveLocation(state)];
@@ -521,11 +598,25 @@ function renderManualQueueGrid() {
   }
 }
 
-// ---------- Пошук адрес (debounce + клавіатура) ----------
-function initPopularStreets() {
+// ---------- Пошук міст, вулиць та будинків ----------
+function renderPopularCities() {
+  const box = $('popularCitiesChips');
+  box.innerHTML = '';
+  for (const c of POPULAR_CITIES) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'quick-chip' + (finder.city.id === c.id ? ' is-selected' : '');
+    btn.textContent = c.value;
+    btn.addEventListener('click', () => selectCity(c));
+    box.append(btn);
+  }
+}
+
+function renderPopularStreets() {
   const box = $('popularStreetsChips');
   box.innerHTML = '';
-  for (const name of POPULAR_DNIPRO_STREETS) {
+  const list = POPULAR_STREETS_BY_CITY[finder.city.id] || ['Центральна', 'Шевченка', 'Соборна', 'Миру'];
+  for (const name of list) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'quick-chip';
@@ -539,6 +630,67 @@ function initPopularStreets() {
   }
 }
 
+let cityTimer = null;
+function triggerCitySearch(query) {
+  clearTimeout(cityTimer);
+  cityTimer = setTimeout(async () => {
+    const items = await searchCities(query);
+    finder.cityItems = items;
+    finder.cityHighlight = -1;
+    renderCitySuggestions();
+  }, 150);
+}
+
+function renderCitySuggestions() {
+  const list = $('citySuggestions');
+  const input = $('citySearchInput');
+  list.innerHTML = '';
+  if (!finder.cityItems.length) {
+    list.innerHTML = '<li class="field-hint" style="padding:10px 12px">Населений пункт не знайдено. Перевір назву українською.</li>';
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    return;
+  }
+
+  finder.cityItems.slice(0, 25).forEach((item, idx) => {
+    const li = document.createElement('li');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'combobox-opt';
+    btn.setAttribute('role', 'option');
+    btn.setAttribute('aria-selected', String(idx === finder.cityHighlight));
+    const hasCek = Array.isArray(item.dso303Ids) && item.dso303Ids.length > 0;
+    btn.innerHTML =
+      `<span>${escapeHtml(item.value)}</span>` +
+      `<span class="dso-tag is-dtek">${hasCek ? 'ДТЕК / ЦЕК' : 'ДТЕК ДнЕМ'}</span>`;
+    btn.addEventListener('click', () => selectCity(item));
+    li.append(btn);
+    list.append(li);
+  });
+
+  list.hidden = false;
+  input.setAttribute('aria-expanded', 'true');
+}
+
+function selectCity(cityObj) {
+  finder.city = cityObj;
+  finder.street = null;
+  finder.house = null;
+  finder.resolved = null;
+  $('citySearchInput').value = cityObj.value;
+  $('citySuggestions').hidden = true;
+  $('citySearchInput').setAttribute('aria-expanded', 'false');
+  $('streetSearchInput').value = '';
+  $('streetSuggestions').hidden = true;
+  $('houseSearchInput').value = '';
+  $('houseSearchInput').disabled = true;
+  $('houseSuggestions').hidden = true;
+  $('addressResultCard').hidden = true;
+  renderPopularCities();
+  renderPopularStreets();
+  $('streetSearchInput').focus();
+}
+
 let streetTimer = null;
 function triggerStreetSearch(query) {
   clearTimeout(streetTimer);
@@ -549,19 +701,23 @@ function triggerStreetSearch(query) {
     return;
   }
   streetTimer = setTimeout(async () => {
-    const items = await searchStreets(finder.cityId, clean);
-    finder.streetItems = items;
+    const res = await searchStreets(finder.city, clean);
+    finder.streetItems = res.items || [];
     finder.streetHighlight = -1;
-    renderStreetSuggestions();
+    renderStreetSuggestions(res.mode);
   }, 220);
 }
 
-function renderStreetSuggestions() {
+function renderStreetSuggestions(mode = getApiMode()) {
   const list = $('streetSuggestions');
   const input = $('streetSearchInput');
   list.innerHTML = '';
   if (!finder.streetItems.length) {
-    list.innerHTML = '<li class="field-hint" style="padding:10px 12px">Вулицю не знайдено. Спробуй інше написання або обери чергу вручну.</li>';
+    const msg =
+      mode === 'static'
+        ? 'Цієї вулиці немає в офлайн-знімку для цього населеного пункту. Скористайтесь кнопкою «Обрати чергу вручну» або підключіть живий API-проксі.'
+        : 'Вулицю не знайдено. Спробуй інше написання (напр. прізвище без «вул.») або обери чергу вручну.';
+    list.innerHTML = `<li class="field-hint" style="padding:10px 12px">${msg}</li>`;
     list.hidden = false;
     input.setAttribute('aria-expanded', 'true');
     return;
@@ -600,7 +756,8 @@ async function selectStreet(street) {
   hInput.value = '';
   hInput.placeholder = 'Введи номер будинку (напр. 10, 42А)…';
 
-  const houses = await searchHouses(finder.cityId, street.dsoId, street.id, '');
+  const effectiveCityId = street.cityId || finder.city.id || 6;
+  const houses = await searchHouses(effectiveCityId, street.dsoId, street.id, '');
   finder.houseItems = houses;
   finder.houseHighlight = -1;
   renderHouseSuggestions();
@@ -612,7 +769,8 @@ function triggerHouseSearch(query) {
   if (!finder.street) return;
   clearTimeout(houseTimer);
   houseTimer = setTimeout(async () => {
-    const houses = await searchHouses(finder.cityId, finder.street.dsoId, finder.street.id, query);
+    const effectiveCityId = finder.street.cityId || finder.city.id || 6;
+    const houses = await searchHouses(effectiveCityId, finder.street.dsoId, finder.street.id, query);
     finder.houseItems = houses;
     finder.houseHighlight = -1;
     renderHouseSuggestions();
@@ -657,7 +815,8 @@ async function selectHouse(house) {
   $('houseSuggestions').hidden = true;
   $('houseSearchInput').setAttribute('aria-expanded', 'false');
 
-  const res = await resolveGroup(finder.cityId, finder.street.dsoId, finder.street.id, house.id);
+  const effectiveCityId = finder.street.cityId || finder.city.id || 6;
+  const res = await resolveGroup(effectiveCityId, finder.street.dsoId, finder.street.id, house.id);
   finder.resolved = res;
 
   const card = $('addressResultCard');
@@ -668,7 +827,7 @@ async function selectHouse(house) {
     $('resultQueueBadge').textContent = 'Чергу не визначено';
     $('resultNowStatus').textContent = 'Поза графіком';
     $('resultNowStatus').className = 'badge';
-    $('resultTodayIntervals').textContent = 'Для цього будинку черга відключень не закріплена або адреса відсутня в черзі ГПВ. Обери чергу вручну, якщо знаєш її.';
+    $('resultTodayIntervals').textContent = 'Для цього будинку черга відключень не закріплена або адреса відсутня в офлайн-довіднику. Обери чергу вручну, якщо знаєш її.';
     $('btnSaveAddress').disabled = true;
     return;
   }
@@ -693,7 +852,7 @@ async function selectHouse(house) {
   }
 }
 
-// ---------- Рендер Панелі 3: Усі графіки ----------
+// ---------- Панель 3: Усі графіки ----------
 function renderSchedulesPanel(now) {
   $('opDtek301').setAttribute('aria-pressed', String(matrixDso === 301));
   $('opCek303').setAttribute('aria-pressed', String(matrixDso === 303));
@@ -792,6 +951,8 @@ function renderSchedulesPanel(now) {
       } else {
         state = upsertLocation(state, {
           label: `Черга ${q}`,
+          cityId: finder.city.id,
+          cityName: finder.city.value,
           dsoId: matrixDso,
           dsoShort: matrixDso === 303 ? 'ЦЕК' : 'ДТЕК ДнЕМ',
           queue: q,
@@ -851,7 +1012,7 @@ async function checkNotifications(now) {
         if (reg) await reg.showNotification(title, { body, icon: 'icon-192.png', tag });
         else new Notification(title, { body, icon: 'icon-192.png', tag });
       } catch {
-        /* ignore notification permission errors */
+        /* ignore */
       }
     }
   }
@@ -862,7 +1023,6 @@ async function checkNotifications(now) {
   }
 }
 
-// ---------- Головний рендер ----------
 function render() {
   const now = kyivNow();
   const active = getActiveLocation(state);
@@ -876,7 +1036,6 @@ function render() {
   checkNotifications(now);
 }
 
-// ---------- Події та ініціалізація ----------
 function openShareModal() {
   const now = kyivNow();
   const active = getActiveLocation(state);
@@ -943,6 +1102,20 @@ function initEvents() {
   $('btnQuickAddLocation').addEventListener('click', () => switchTab('addresses'));
   $('btnPassportEdit').addEventListener('click', () => switchTab('addresses'));
 
+  $('btnCheckDtekDirect').addEventListener('click', async () => {
+    const active = getActiveLocation(state);
+    const addrText = active.streetName
+      ? `${active.cityName}, ${active.streetName}${active.houseName ? `, ${active.houseName}` : ''}`
+      : active.cityName;
+    try {
+      await navigator.clipboard.writeText(addrText);
+      showToast(`Адресу «${addrText}» скопійовано — відкриваю ДТЕК`);
+    } catch {
+      /* ignore clipboard deny */
+    }
+    window.open('https://www.dtek-dnem.com.ua/ua/shutdowns', '_blank', 'noopener');
+  });
+
   $('btnThemeToggle').addEventListener('click', () => {
     state = { ...state, theme: state.theme === 'dark' ? 'light' : 'dark' };
     saveState(state);
@@ -951,7 +1124,6 @@ function initEvents() {
 
   $('btnRefresh').addEventListener('click', () => refreshSchedule(true));
 
-  // Перемикачі періоду на Панелі 1
   document.querySelectorAll('[data-day]').forEach((btn) => {
     btn.addEventListener('click', () => {
       dayTab = btn.dataset.day;
@@ -959,7 +1131,6 @@ function initEvents() {
     });
   });
 
-  // Планувальник вікон зі світлом
   document.querySelectorAll('[data-dur]').forEach((btn) => {
     btn.addEventListener('click', () => {
       plannerDuration = Number(btn.dataset.dur) || 120;
@@ -967,18 +1138,24 @@ function initEvents() {
     });
   });
 
-  // Пошук адрес
-  $('citySelect').addEventListener('change', (e) => {
-    finder.cityId = Number(e.target.value) || 6;
-    finder.cityName = e.target.selectedOptions[0]?.textContent || 'м. Дніпро';
-    finder.street = null;
-    finder.house = null;
-    $('streetSearchInput').value = '';
-    $('houseSearchInput').value = '';
-    $('houseSearchInput').disabled = true;
-    $('addressResultCard').hidden = true;
+  // Пошук міста
+  $('citySearchInput').addEventListener('focus', () => {
+    triggerCitySearch($('citySearchInput').value === finder.city.value ? '' : $('citySearchInput').value);
   });
+  $('citySearchInput').addEventListener('input', (e) => triggerCitySearch(e.target.value));
+  wireComboboxKeyboard(
+    $('citySearchInput'),
+    $('citySuggestions'),
+    () => finder.cityItems,
+    () => finder.cityHighlight,
+    (v) => {
+      finder.cityHighlight = v;
+      renderCitySuggestions();
+    },
+    selectCity,
+  );
 
+  // Пошук вулиці та будинку
   $('streetSearchInput').addEventListener('input', (e) => triggerStreetSearch(e.target.value));
   $('houseSearchInput').addEventListener('input', (e) => triggerHouseSearch(e.target.value));
   $('houseSearchInput').addEventListener('focus', () => {
@@ -1009,6 +1186,9 @@ function initEvents() {
   );
 
   document.addEventListener('click', (e) => {
+    if (!e.target.closest('#citySearchInput') && !e.target.closest('#citySuggestions')) {
+      $('citySuggestions').hidden = true;
+    }
     if (!e.target.closest('#streetSearchInput') && !e.target.closest('#streetSuggestions')) {
       $('streetSuggestions').hidden = true;
     }
@@ -1028,8 +1208,8 @@ function initEvents() {
     const label = $('locationLabelInput').value.trim() || 'Дім';
     state = upsertLocation(state, {
       label,
-      cityId: finder.cityId,
-      cityName: finder.cityName,
+      cityId: finder.street.cityId || finder.city.id,
+      cityName: finder.city.value,
       streetId: finder.street.id,
       streetName: finder.street.value,
       houseId: finder.house.id,
@@ -1046,17 +1226,25 @@ function initEvents() {
     manualMode = !manualMode;
     $('addressLookupFlow').hidden = manualMode;
     $('manualQueuePicker').hidden = !manualMode;
-    $('btnManualQueueMode').textContent = manualMode ? 'Пошук за вулицею' : 'Обрати чергу вручну';
+    $('btnManualQueueMode').textContent = manualMode ? 'Пошук за адресою' : 'Обрати чергу вручну';
+    if (manualMode && !$('manualCityInput').value.trim()) {
+      $('manualCityInput').value = finder.city.value;
+    }
   });
 
   $('manualDsoSelect').addEventListener('change', renderManualQueueGrid);
   $('btnSaveManualQueue').addEventListener('click', () => {
     const dsoId = Number($('manualDsoSelect').value) === 303 ? 303 : 301;
-    const label = $('manualLabelInput').value.trim() || `Черга ${manualQueueSelected}`;
+    const cityName = $('manualCityInput').value.trim() || finder.city.value || 'м. Дніпро';
+    const streetName = $('manualStreetInput').value.trim();
+    const houseName = $('manualHouseInput').value.trim();
+    const label = $('manualLabelInput').value.trim() || (streetName ? streetName : `Черга ${manualQueueSelected}`);
     state = upsertLocation(state, {
       label,
-      cityId: finder.cityId,
-      cityName: finder.cityName,
+      cityId: finder.city.id,
+      cityName,
+      streetName,
+      houseName,
       dsoId,
       dsoShort: dsoId === 303 ? 'ЦЕК' : 'ДТЕК ДнЕМ',
       queue: manualQueueSelected,
@@ -1108,7 +1296,7 @@ function initEvents() {
   $('btnNativeShare').addEventListener('click', async () => {
     if (!navigator.share) return;
     try {
-      await navigator.share({ title: 'Моє світло · Дніпро', text: $('sharePreviewText').value });
+      await navigator.share({ title: 'Моє світло · Дніпро та область', text: $('sharePreviewText').value });
     } catch {
       /* cancelled */
     }
@@ -1123,21 +1311,41 @@ function initEvents() {
   $('btnDownloadIcs').addEventListener('click', exportIcs);
   $('btnPassportIcs').addEventListener('click', exportIcs);
 
-  // Налаштування сповіщень та бекапу
+  // Налаштування сповіщень, API та бекапу
   const syncSettingsUi = () => {
     $('notifyToggle').checked = state.notifyOutage;
     $('notifyRestoreToggle').checked = state.notifyRestore;
+    $('apiBaseUrlInput').value = state.apiBaseUrl || '';
     $('notifyLeadGroup').querySelectorAll('[data-lead]').forEach((b) => {
       b.setAttribute('aria-pressed', String(Number(b.dataset.lead) === state.lead));
     });
   };
-  $('btnOpenSettings').addEventListener('click', () => {
+  const openSettings = () => {
     syncSettingsUi();
     $('settingsDialog').showModal();
-  });
+  };
+  $('btnOpenSettings').addEventListener('click', openSettings);
+  $('btnOpenApiSettings').addEventListener('click', openSettings);
   $('btnCloseSettings').addEventListener('click', () => $('settingsDialog').close());
   $('settingsDialog').addEventListener('click', (e) => {
     if (e.target === $('settingsDialog')) $('settingsDialog').close();
+  });
+
+  $('btnSaveApiUrl').addEventListener('click', async () => {
+    const clean = $('apiBaseUrlInput').value.trim().replace(/\/+$/, '');
+    state = { ...state, apiBaseUrl: clean };
+    saveState(state);
+    setApiBaseUrl(clean);
+    await refreshSchedule(true);
+    $('settingsDialog').close();
+  });
+
+  $('btnClearApiUrl').addEventListener('click', async () => {
+    $('apiBaseUrlInput').value = '';
+    state = { ...state, apiBaseUrl: '' };
+    saveState(state);
+    setApiBaseUrl('');
+    await refreshSchedule(true);
   });
 
   const ensureNotifyPerm = async () => {
@@ -1183,7 +1391,7 @@ function initEvents() {
   $('btnTestNotification').addEventListener('click', async () => {
     if (!(await ensureNotifyPerm())) return;
     const active = getActiveLocation(state);
-    new Notification('Моє світло · Дніпро', {
+    new Notification('Моє світло · Дніпро та область', {
       body: `Тестове сповіщення для «${active.label}» (Черга ${active.queue})`,
       icon: 'icon-192.png',
     });
@@ -1201,6 +1409,7 @@ function initEvents() {
     try {
       const text = await file.text();
       state = importBackupJson(state, text);
+      setApiBaseUrl(state.apiBaseUrl);
       applyTheme(state.theme);
       syncSettingsUi();
       render();
@@ -1212,7 +1421,6 @@ function initEvents() {
     }
   });
 
-  // PWA install prompt
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     deferredInstallPrompt = e;
@@ -1227,23 +1435,10 @@ function initEvents() {
   });
 }
 
-async function populateCities() {
-  const cities = await searchCities('Дніп');
-  if (!cities.length) return;
-  const sel = $('citySelect');
-  sel.innerHTML = '';
-  for (const c of cities) {
-    const opt = document.createElement('option');
-    opt.value = String(c.id);
-    opt.textContent = c.value;
-    if (Number(c.id) === 6) opt.selected = true;
-    sel.append(opt);
-  }
-}
-
 async function boot() {
   applyTheme(state.theme);
-  initPopularStreets();
+  renderPopularCities();
+  renderPopularStreets();
   initEvents();
 
   const params = new URLSearchParams(location.search);
@@ -1255,7 +1450,6 @@ async function boot() {
   switchTab(urlTab || 'my', false);
 
   await refreshSchedule(false);
-  populateCities();
 
   let lastMin = kyivNow().mins;
   setInterval(() => {

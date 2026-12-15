@@ -89,9 +89,23 @@ class TestFetchDtek(unittest.TestCase):
         self.assertEqual(res["probable"]["2.1"]["0"][4:6], [2, 2])
 
 
-class TestServerNormalizationAndApi(unittest.TestCase):
+class TestOblastCatalogAndServer(unittest.TestCase):
     def setUp(self):
         server.CACHE = server.TTLCache()
+        server.reload_oblast_cities()
+
+    def test_oblast_catalog_merging(self):
+        self.assertGreaterEqual(len(server.OBLAST_CITIES), 900)
+        pid = server.CITY_BY_ID.get(19)
+        self.assertIsNotNone(pid)
+        self.assertEqual(pid["value"], "м. Підгороднє")
+        self.assertIn(19, pid["dso301Ids"])
+        self.assertIn(18, pid["dso301Ids"])
+
+        pav = server.CITY_BY_ID.get(15)
+        self.assertIsNotNone(pav)
+        self.assertIn(15, pav["dso301Ids"])
+        self.assertIn(7, pav["dso303Ids"])
 
     def test_extract_street_queries(self):
         self.assertEqual(
@@ -116,6 +130,11 @@ class TestServerNormalizationAndApi(unittest.TestCase):
         mock_schedule = {
             "source": "https://app.yasno.ua",
             "dtek_updated": "15.12.2026 22:30",
+            "dtek_notice": {
+                "text": "За наказом НЕК Укренерго сьогодні діють стабілізаційні відключення.",
+                "fetchedAt": "2026-12-16T00:23:15+02:00",
+                "sourceUpdatedAt": "15.12.2026 22:19",
+            },
             "days": {"2026-12-15": {"1.1": [0] * 48}},
             "statuses": {"2026-12-15": "ScheduleApplies"},
             "probable": {},
@@ -123,11 +142,14 @@ class TestServerNormalizationAndApi(unittest.TestCase):
         }
 
         def fake_yasno_get(path, params=None, timeout=10.0):
-            if path.endswith("/cities"):
-                return 200, [{"id": 6, "value": "м. Дніпро"}]
             if path.endswith("/streets"):
-                dso = params.get("dsoId")
-                if dso == 301:
+                cid = int(params.get("cityId", 0))
+                dso = int(params.get("dsoId", 0))
+                if cid == 19 and dso == 301:
+                    return 200, [{"id": 5935, "value": "вул. Центральна"}]
+                if cid == 18 and dso == 301:
+                    return 200, [{"id": 7001, "value": "вул. Партизанська"}]
+                if cid == 6 and dso == 301:
                     return 200, [
                         {"id": 1662, "value": "просп. Дмитра Яворницького"},
                         {"id": 2184, "value": "просп. Яворницького Дмитра"},
@@ -139,7 +161,7 @@ class TestServerNormalizationAndApi(unittest.TestCase):
             if path.endswith("/group"):
                 if params.get("houseId") == 999:
                     return 404, None
-                return 200, {"group": 17, "subgroup": 1}
+                return 200, {"group": 18, "subgroup": 1}
             return 404, None
 
         srv = server.create_server("127.0.0.1", 0, directory=str(ROOT))
@@ -159,30 +181,43 @@ class TestServerNormalizationAndApi(unittest.TestCase):
                 st, health = get_json("/api/health")
                 self.assertEqual(st, 200)
                 self.assertTrue(health["ok"])
+                self.assertGreaterEqual(health["oblastCitiesCount"], 900)
 
                 st, sched = get_json("/api/schedule")
                 self.assertEqual(st, 200)
                 self.assertEqual(sched["mode"], "live")
-                self.assertIn("301", sched["operators"])
+                self.assertIn("dtek_notice", sched)
+                self.assertIn("Укренерго", sched["dtek_notice"]["text"])
+
+                st, cities = get_json("/api/cities?q=" + urllib.request.quote("Підгород"))
+                self.assertEqual(st, 200)
+                self.assertEqual(cities["items"][0]["value"], "м. Підгороднє")
+                self.assertIn(19, cities["items"][0]["dso301Ids"])
+                self.assertIn(18, cities["items"][0]["dso301Ids"])
+
+                # Перевірка крос-ID пошуку вулиць у Підгородньому (19 + 18) та точності cityId
+                st, pid_streets = get_json("/api/streets?cityId=19&q=" + urllib.request.quote("Партизанська"))
+                self.assertEqual(st, 200)
+                self.assertEqual(len(pid_streets["items"]), 1)
+                self.assertEqual(pid_streets["items"][0]["cityId"], 18)
 
                 st, streets = get_json("/api/streets?cityId=6&q=" + urllib.request.quote("просп. Дмитра Яворницького"))
                 self.assertEqual(st, 200)
                 vals = [x["value"] for x in streets["items"]]
                 self.assertIn("просп. Дмитра Яворницького", vals)
                 self.assertIn("просп. Яворницького Дмитра", vals)
-                # Перевіряємо, що перехрестя "ріг ..." йде після основної вулиці
                 self.assertTrue(vals.index("просп. Дмитра Яворницького") < vals.index("ріг вул. Короленка/пр. Дмитра Яворницького"))
 
-                st, houses = get_json("/api/houses?cityId=6&dsoId=301&streetId=1662&q=10")
+                st, houses = get_json("/api/houses?cityId=19&dsoId=301&streetId=5935&q=10")
                 self.assertEqual(st, 200)
                 self.assertEqual([h["value"] for h in houses["items"]], ["2", "10/А"])
 
-                st, grp = get_json("/api/group?cityId=6&dsoId=301&streetId=1662&houseId=500")
+                st, grp = get_json("/api/group?cityId=19&dsoId=301&streetId=5935&houseId=500")
                 self.assertEqual(st, 200)
-                self.assertEqual(grp["queue"], "17.1")
+                self.assertEqual(grp["queue"], "18.1")
                 self.assertFalse(grp["notFound"])
 
-                st, missing = get_json("/api/group?cityId=6&dsoId=301&streetId=1662&houseId=999")
+                st, missing = get_json("/api/group?cityId=19&dsoId=301&streetId=5935&houseId=999")
                 self.assertEqual(st, 200)
                 self.assertIsNone(missing["queue"])
                 self.assertTrue(missing["notFound"])
