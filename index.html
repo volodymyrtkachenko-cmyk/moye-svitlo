@@ -1,516 +1,81 @@
 <!DOCTYPE html>
-<html lang="uk" data-theme="dark">
+<html lang="uk">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Моє світло · Дніпро та область — Графіки ДТЕК і пошук за адресою</title>
-  <meta name="description" content="Моніторинг наявності світла у м. Дніпро та по всій Дніпропетровській області (ДТЕК ДнЕМ та ЦЕК): погодинні графіки, живі повідомлення сайту ДТЕК, пошук за містом, вулицею та будинком.">
-  <meta name="theme-color" content="#0c0e12" id="themeColorMeta">
-  <meta name="color-scheme" content="dark light">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Моє світло">
-  <meta property="og:title" content="Моє світло · Дніпро та область — Графіки ДТЕК і пошук за адресою">
-  <meta property="og:description" content="Актуальний статус електропостачання в Дніпрі, Підгородньому та всій області, живий банер ДТЕК, погодинний графік і планувальник вікон зі світлом.">
-  <meta property="og:type" content="website">
-  <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Manrope:wght@500;600;700;800&display=swap">
-  <link rel="stylesheet" href="style.css?v=6">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Моє світло</title>
+<meta name="description" content="Чи є світло за вашою адресою і коли воно з'явиться: графік відключень ДТЕК Дніпровські електромережі.">
+<meta name="theme-color" content="#0b0c0e">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Світло">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css?v=7">
 </head>
 <body data-state="none">
-  <div class="app-shell">
+<main class="app">
 
-    <header class="topbar">
-      <div class="brand-group">
-        <div class="brand-mark" aria-hidden="true">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>
-          </svg>
-        </div>
-        <div class="brand-titles">
-          <h1 id="appTitle">Моє світло <span class="brand-city">Дніпро та область</span></h1>
-        </div>
-      </div>
+  <header class="top">
+    <div class="brand">⚡ Моє світло</div>
+    <button class="addr" id="addrBtn" type="button" aria-haspopup="dialog">
+      <span class="addr-text" id="addrText">Додати адресу</span>
+      <span class="addr-queue" id="queueTag" hidden></span>
+    </button>
+  </header>
 
-      <div class="topbar-meta">
-        <div class="meta-pill" id="dataModeBadge" title="Джерело графіків">
-          <span class="live-dot" aria-hidden="true"></span>
-          <span id="dataModeText">Оновлення…</span>
-        </div>
-        <div class="meta-pill mono" id="kyivClock" title="Київський час">--:--</div>
-
-        <button class="icon-btn" id="installAppBtn" type="button" hidden title="Встановити застосунок">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
-          </svg>
-          <span>Встановити</span>
-        </button>
-
-        <button class="icon-btn" id="btnRefresh" type="button" aria-label="Оновити графік">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>
-          </svg>
-        </button>
-        <button class="icon-btn" id="btnOpenShare" type="button" aria-label="Поділитись графіком або додати в календар">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
-          </svg>
-        </button>
-        <button class="icon-btn" id="btnOpenSettings" type="button" aria-label="Сповіщення, API та резервні копії">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>
-          </svg>
-        </button>
-        <button class="icon-btn" id="btnThemeToggle" type="button" aria-label="Змінити тему">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
-          </svg>
-        </button>
-      </div>
-    </header>
-
-    <div class="nav-row">
-      <nav class="tabs-nav" role="tablist" aria-label="Розділи застосунку">
-        <button class="tab-btn" id="tabMy" type="button" role="tab" aria-selected="true" aria-controls="panelMy" data-tab="my">Моє світло</button>
-        <button class="tab-btn" id="tabAddresses" type="button" role="tab" aria-selected="false" aria-controls="panelAddresses" data-tab="addresses">Адреси</button>
-        <button class="tab-btn" id="tabSchedules" type="button" role="tab" aria-selected="false" aria-controls="panelSchedules" data-tab="schedules">Усі графіки</button>
-      </nav>
-    </div>
-
-    <div class="banner" id="regimeBanner" role="status" hidden>
-      <div class="banner-text">
-        <strong id="regimeBannerTitle"></strong>
-        <span id="regimeBannerSub"></span>
-      </div>
-    </div>
-
-    <div class="banner" id="onboardingBanner" hidden>
-      <div class="banner-text">
-        <strong>Додай свою адресу (Дніпро, Підгороднє, область)</strong>
-        <span>Обери місто чи село, вулицю й будинок, щоб бачити точну чергу ДТЕК ДнЕМ чи ЦЕК та повідомлення сайту ДТЕК.</span>
-      </div>
-      <button class="btn btn-primary btn-sm" id="btnOnboardingGo" type="button">Додати адресу</button>
-    </div>
-
-    <section class="locations-bar" id="locationsBar" aria-label="Збережені локації">
-      <button class="loc-add-btn" id="btnQuickAddLocation" type="button">+ Додати адресу</button>
+  <div class="cols">
+    <section class="card status" id="status" aria-live="polite">
+      <div class="state"><i class="dot"></i><span id="stateText">Завантаження…</span></div>
+      <p class="lead" id="lead"></p>
+      <dl class="facts" id="facts"></dl>
     </section>
 
-    <!-- PANEL 1: МОЄ СВІТЛО -->
-    <main id="panelMy" role="tabpanel" aria-labelledby="tabMy">
-      <div class="dashboard-grid">
-        <div class="col-stack">
-          <section class="card hero-card" aria-live="polite">
-            <div class="ring-stage">
-              <svg class="ring-svg" id="ringSvg" viewBox="0 0 320 320" role="img" aria-label="24-годинне кільце електропостачання"></svg>
-              <div class="ring-core">
-                <div class="hero-kicker" id="heroKicker">зараз</div>
-                <div class="hero-status" id="heroStateLabel">Завантаження…</div>
-                <div class="hero-until" id="heroUntilTime"></div>
-                <div class="hero-countdown mono" id="heroCountdown"></div>
-              </div>
-            </div>
-            <div class="ring-tooltip" id="ringTooltip">Наведи або торкнись сегмента на кільці для деталей</div>
-
-            <div class="progress-wrap">
-              <div class="progress-head">
-                <span id="heroProgressLabel">Поточний інтервал</span>
-                <span class="mono" id="heroProgressText">0%</span>
-              </div>
-              <div class="progress-track">
-                <div class="progress-fill" id="heroProgressFill"></div>
-              </div>
-            </div>
-
-            <div class="kpi-strip">
-              <div class="kpi-cell">
-                <span class="kpi-val is-on mono" id="kpiOnHours">—</span>
-                <span class="kpi-lbl">Зі світлом</span>
-              </div>
-              <div class="kpi-cell">
-                <span class="kpi-val is-off mono" id="kpiOffHours">—</span>
-                <span class="kpi-lbl">Без світла</span>
-              </div>
-              <div class="kpi-cell">
-                <span class="kpi-val mono" id="kpiOutageCount">—</span>
-                <span class="kpi-lbl">Відключень</span>
-              </div>
-            </div>
-          </section>
-
-          <section class="card passport-card">
-            <div class="card-header">
-              <h2 class="card-title">Паспорт адреси</h2>
-              <button class="btn btn-sm" id="btnPassportEdit" type="button">Змінити</button>
-            </div>
-            <div class="passport-head">
-              <div>
-                <h3 class="passport-title" id="passportTitle">Черга 1.1</h3>
-                <p class="passport-sub" id="passportSubtitle">м. Дніпро · Демо-перегляд черги</p>
-              </div>
-            </div>
-            <div class="passport-meta">
-              <div class="passport-stat">
-                <span>Оператор</span>
-                <strong id="passportOperator">ДТЕК ДнЕМ</strong>
-              </div>
-              <div class="passport-stat">
-                <span>Черга</span>
-                <strong class="mono" id="passportQueue">1.1</strong>
-              </div>
-              <div class="passport-stat">
-                <span>Режим</span>
-                <strong id="passportRegime">Погодинний</strong>
-              </div>
-            </div>
-            <div class="passport-actions">
-              <button class="btn btn-sm" id="btnPassportShare" type="button">Поділитись графіком</button>
-              <button class="btn btn-sm" id="btnPassportIcs" type="button">Експорт у Календар (.ics)</button>
-            </div>
-
-            <details class="diag-details" id="outOfScheduleHelp">
-              <summary>
-                <span>Світла немає поза графіком? Діагностика та контакти</span>
-                <span aria-hidden="true">▾</span>
-              </summary>
-              <div class="diag-body">
-                <span>Якщо електроенергія зникла поза межами погодинного графіка, можливе локальне аварійне пошкодження мережі або аварійне обмеження (ГАВ).</span>
-                <span>1. Перевірте статус вашого будинку на офіційній сторінці <a href="https://www.dtek-dnem.com.ua/ua/shutdowns" target="_blank" rel="noopener">ДТЕК Дніпровські електромережі ↗</a> або на <a href="https://cek.dp.ua/index.php/cpojivaham/vidkliuchennia.html" target="_blank" rel="noopener">сайті ЦЕК ↗</a>.</span>
-                <span>2. Контакт-центр ДТЕК ДнЕМ: <strong class="mono">+38 (056) 790 99 00</strong>, <strong class="mono">+38 (066) 790 99 00</strong>, <strong class="mono">+38 (067) 790 99 00</strong>.</span>
-                <span>3. Повідомте про відсутність світла через офіційний чат-бот ДТЕК у Telegram / Viber або в особистому кабінеті.</span>
-              </div>
-            </details>
-          </section>
-        </div>
-
-        <div class="col-stack">
-          <section class="card dtek-live-card" id="dtekLiveCard">
-            <div class="dtek-live-head">
-              <h2 class="card-title">Що зараз показує сайт ДТЕК ДнЕМ</h2>
-              <div class="dtek-live-badges">
-                <span class="badge is-emergency" id="dtekEmergencyPill" hidden>Аварійні / ГАВ</span>
-                <span class="badge mono" id="dtekLiveBadge">Перевірка…</span>
-              </div>
-            </div>
-            <p class="dtek-notice-text" id="dtekNoticeText">Завантажуємо актуальне повідомлення зі сторінки dtek-dnem.com.ua…</p>
-            <div class="dtek-area-alert is-calm" id="dtekAreaAlert" hidden></div>
-            <div class="dtek-live-foot">
-              <button class="btn btn-sm" id="btnCheckDtekDirect" type="button">Перевірити локальні аварії мого будинку на ДТЕК ↗</button>
-              <span class="field-hint">Офіційний сайт: dtek-dnem.com.ua</span>
-            </div>
-          </section>
-
-          <section class="card">
-            <div class="card-header">
-              <div class="seg-control" role="group" aria-label="Вибір періоду графіка">
-                <button class="seg-btn" id="dayTabToday" type="button" aria-pressed="true" data-day="today">Сьогодні</button>
-                <button class="seg-btn" id="dayTabTomorrow" type="button" aria-pressed="false" data-day="tomorrow">Завтра</button>
-                <button class="seg-btn" id="dayTabWeek" type="button" aria-pressed="false" data-day="week">Тиждень</button>
-              </div>
-              <span class="badge is-fact" id="dayScheduleBadge">Підтверджено ДТЕК</span>
-            </div>
-
-            <div id="linearTimelineWrap">
-              <div class="linear-wrap">
-                <div class="linear-slots" id="linearTimeline" role="region" aria-label="48 півгодинних інтервалів доби"></div>
-                <div class="linear-hours mono" aria-hidden="true">
-                  <span>00</span><span>03</span><span>06</span><span>09</span><span>12</span><span>15</span><span>18</span><span>21</span><span>24</span>
-                </div>
-              </div>
-              <div class="legend-row">
-                <div class="legend-items">
-                  <span class="legend-item"><i class="sw on"></i>Світло є</span>
-                  <span class="legend-item"><i class="sw off"></i>Відключення</span>
-                  <span class="legend-item"><i class="sw maybe"></i>Прогноз</span>
-                </div>
-                <span class="mono" id="timelineTooltip">Наведи на проміжок</span>
-              </div>
-            </div>
-
-            <div class="weekly-grid" id="weeklyGrid" hidden></div>
-          </section>
-
-          <section class="card" id="upcomingBox">
-            <div class="card-header">
-              <h2 class="card-title">Найближчі зміни</h2>
-            </div>
-            <ol class="upcoming-list" id="upcomingList"></ol>
-          </section>
-
-          <section class="card">
-            <div class="card-header">
-              <h2 class="card-title">Планувальник справ зі світлом</h2>
-              <div class="seg-control" role="group" aria-label="Мінімальна тривалість вікна зі світлом">
-                <button class="seg-btn" id="planDur90" type="button" aria-pressed="false" data-dur="90">1.5 год</button>
-                <button class="seg-btn" id="planDur120" type="button" aria-pressed="true" data-dur="120">2 год</button>
-                <button class="seg-btn" id="planDur210" type="button" aria-pressed="false" data-dur="210">3.5 год</button>
-                <button class="seg-btn" id="planDur300" type="button" aria-pressed="false" data-dur="300">5 год</button>
-              </div>
-            </div>
-            <div class="planner-list" id="plannerWindowsList"></div>
-          </section>
-        </div>
-      </div>
-    </main>
-
-    <!-- PANEL 2: АДРЕСИ -->
-    <section id="panelAddresses" role="tabpanel" aria-labelledby="tabAddresses" hidden>
-      <div class="addresses-grid">
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title">Пошук адреси по Дніпропетровській області</h2>
-            <button class="btn btn-sm" id="btnManualQueueMode" type="button">Обрати чергу вручну</button>
-          </div>
-
-          <div class="proxy-notice" id="staticProxyNotice" hidden style="margin-bottom:14px">
-            <div>
-              <strong>Режим статичного сайту (GitHub Pages):</strong> без живого API-проксі автоматично шукаються популярні вулиці м. Дніпро, м. Підгороднє та основних міст із офлайн-знімка. Для повного пошуку <b>кожної вулиці та кожного будинку всієї області</b> розгорни безкоштовний проксі у 1 клік на Vercel або підключи свій API-сервер.
-            </div>
-            <div class="proxy-notice-actions">
-              <a class="btn btn-sm btn-primary" href="https://vercel.com/new/clone?repository-url=https://github.com/volodymyrtkachenko-cmyk/moye-svitlo" target="_blank" rel="noopener">Розгорнути на Vercel (1 клік) ↗</a>
-              <button class="btn btn-sm" id="btnOpenApiSettings" type="button">Вказати URL API-сервера</button>
-            </div>
-          </div>
-
-          <div id="addressLookupFlow" class="field-stack">
-            <div class="field">
-              <label class="field-label" for="citySearchInput">Населений пункт (уся Дніпропетровська область)</label>
-              <input class="input" id="citySearchInput" type="text" autocomplete="off" value="м. Дніпро" placeholder="Почни вводити: Підгороднє, Кривий Ріг, Павлоград…" role="combobox" aria-expanded="false" aria-controls="citySuggestions" aria-autocomplete="list">
-              <ul class="combobox-list" id="citySuggestions" role="listbox" hidden></ul>
-              <div class="chips-row" id="popularCitiesChips" aria-label="Популярні міста та громади області"></div>
-            </div>
-
-            <div class="field">
-              <label class="field-label" for="streetSearchInput">Вулиця, проспект, провулок або житломасив</label>
-              <input class="input" id="streetSearchInput" type="text" autocomplete="off" placeholder="Напр.: Центральна, Шосейна, Яворницького…" role="combobox" aria-expanded="false" aria-controls="streetSuggestions" aria-autocomplete="list">
-              <ul class="combobox-list" id="streetSuggestions" role="listbox" hidden></ul>
-              <div class="chips-row" id="popularStreetsChips" aria-label="Швидкий пошук вулиць"></div>
-            </div>
-
-            <div class="field">
-              <label class="field-label" for="houseSearchInput">Номер будинку</label>
-              <input class="input" id="houseSearchInput" type="text" autocomplete="off" placeholder="Спочатку оберіть вулицю зі списку" disabled role="combobox" aria-expanded="false" aria-controls="houseSuggestions" aria-autocomplete="list">
-              <ul class="combobox-list" id="houseSuggestions" role="listbox" hidden></ul>
-              <span class="field-hint" id="houseLimitHint" hidden>Показано перші 20 будинків — почніть вводити цифру або літеру для точного пошуку.</span>
-            </div>
-
-            <div class="result-preview" id="addressResultCard" hidden>
-              <div class="result-top">
-                <div>
-                  <div class="field-hint" id="resultOperatorBadge">ДТЕК ДнЕМ</div>
-                  <div class="result-queue mono" id="resultQueueBadge">Черга —</div>
-                </div>
-                <span class="badge" id="resultNowStatus">—</span>
-              </div>
-              <div class="field-hint" id="resultTodayIntervals"></div>
-              <div class="chips-row" id="labelPresetChips">
-                <button class="quick-chip" type="button" data-label="Дім">Дім</button>
-                <button class="quick-chip" type="button" data-label="Офіс">Офіс</button>
-                <button class="quick-chip" type="button" data-label="Батьки">Батьки</button>
-                <button class="quick-chip" type="button" data-label="Дача">Дача</button>
-              </div>
-              <div class="field">
-                <label class="field-label" for="locationLabelInput">Назва локації</label>
-                <input class="input" id="locationLabelInput" type="text" placeholder="Дім, Офіс, Батьки…">
-              </div>
-              <button class="btn btn-primary" id="btnSaveAddress" type="button">Зберегти локацію та активувати</button>
-            </div>
-          </div>
-
-          <div id="manualQueuePicker" class="field-stack" hidden>
-            <div class="field">
-              <label class="field-label" for="manualDsoSelect">Оператор розподілу (ОСР)</label>
-              <select class="select" id="manualDsoSelect">
-                <option value="301">АТ «ДТЕК Дніпровські електромережі» (черги 1.1–18.1)</option>
-                <option value="303">ПрАТ «ПЕЕМ «ЦЕК» (черги 1.1–6.2)</option>
-              </select>
-            </div>
-            <div class="field">
-              <span class="field-label">Оберіть чергу</span>
-              <div class="manual-grid" id="manualQueueGrid" role="radiogroup" aria-label="Ручний вибір черги"></div>
-            </div>
-            <div class="field-row-2">
-              <div class="field">
-                <label class="field-label" for="manualCityInput">Місто / село (необов'язково)</label>
-                <input class="input" id="manualCityInput" type="text" placeholder="м. Підгороднє">
-              </div>
-              <div class="field">
-                <label class="field-label" for="manualLabelInput">Назва локації</label>
-                <input class="input" id="manualLabelInput" type="text" placeholder="Дім">
-              </div>
-            </div>
-            <div class="field-row-2">
-              <div class="field">
-                <label class="field-label" for="manualStreetInput">Вулиця (необов'язково)</label>
-                <input class="input" id="manualStreetInput" type="text" placeholder="вул. Центральна">
-              </div>
-              <div class="field">
-                <label class="field-label" for="manualHouseInput">Будинок (необов'язково)</label>
-                <input class="input" id="manualHouseInput" type="text" placeholder="12">
-              </div>
-            </div>
-            <button class="btn btn-primary" id="btnSaveManualQueue" type="button">Зберегти адресу та чергу</button>
-          </div>
-        </div>
-
-        <div class="col-stack">
-          <div class="card">
-            <div class="card-header">
-              <h2 class="card-title">Збережені адреси та локації</h2>
-            </div>
-            <div class="saved-list" id="savedLocationsList"></div>
-          </div>
-
-          <div class="card">
-            <div class="card-header">
-              <h2 class="card-title">Порівняння локацій на 24 години</h2>
-            </div>
-            <div class="comparison-list" id="comparisonTimeline"></div>
-          </div>
-        </div>
-      </div>
+    <section class="card sched" id="sched">
+      <div class="seg" id="days" role="tablist"></div>
+      <div class="bar" id="bar" role="img" aria-label="Графік доби"></div>
+      <div class="scale" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+      <div class="legend"><span><i class="sw on"></i>Світло є</span><span><i class="sw off"></i>Світла немає</span></div>
+      <p class="ranges" id="ranges"></p>
     </section>
-
-    <!-- PANEL 3: УСІ ГРАФІКИ -->
-    <section id="panelSchedules" role="tabpanel" aria-labelledby="tabSchedules" hidden>
-      <div class="pulse-grid">
-        <div class="pulse-card">
-          <div class="pulse-label">Зі світлом зараз</div>
-          <div class="pulse-value mono" id="pulseActiveQueues">—</div>
-          <div class="pulse-sub">черг в області</div>
-        </div>
-        <div class="pulse-card">
-          <div class="pulse-label">Середньо зі світлом</div>
-          <div class="pulse-value mono" id="pulseAvgLight">—</div>
-          <div class="pulse-sub">годин за добу</div>
-        </div>
-        <div class="pulse-card">
-          <div class="pulse-label">Найменше відключень</div>
-          <div class="pulse-value mono" id="pulseBestQueue">—</div>
-          <div class="pulse-sub">найсприятливіша черга</div>
-        </div>
-        <div class="pulse-card">
-          <div class="pulse-label">Оновлення оператора</div>
-          <div class="pulse-value mono" id="pulseUpdatedTime">—</div>
-          <div class="pulse-sub">київський час</div>
-        </div>
-      </div>
-
-      <section class="card">
-        <div class="matrix-controls">
-          <div class="seg-control" role="group" aria-label="Оператор мережі">
-            <button class="seg-btn" id="opDtek301" type="button" aria-pressed="true" data-dso="301">ДТЕК ДнЕМ (1.1–18.1)</button>
-            <button class="seg-btn" id="opCek303" type="button" aria-pressed="false" data-dso="303">ЦЕК (1.1–6.2)</button>
-          </div>
-
-          <div class="seg-control" role="group" aria-label="День таблиці">
-            <button class="seg-btn" id="matrixDayToday" type="button" aria-pressed="true" data-mday="today">Сьогодні</button>
-            <button class="seg-btn" id="matrixDayTomorrow" type="button" aria-pressed="false" data-mday="tomorrow">Завтра</button>
-            <button class="seg-btn" id="matrixDayWeekday" type="button" aria-pressed="false" data-mday="weekday">Тижневий</button>
-          </div>
-
-          <select class="select" id="matrixWeekdaySelect" style="width:auto;height:36px" hidden aria-label="День тижня">
-            <option value="0">Понеділок</option>
-            <option value="1">Вівторок</option>
-            <option value="2">Середа</option>
-            <option value="3">Четвер</option>
-            <option value="4">П'ятниця</option>
-            <option value="5">Субота</option>
-            <option value="6">Неділя</option>
-          </select>
-
-          <div class="seg-control" role="group" aria-label="Фільтр черг">
-            <button class="seg-btn" id="matrixFilterAll" type="button" aria-pressed="true" data-filter="all">Усі</button>
-            <button class="seg-btn" id="matrixFilterOnNow" type="button" aria-pressed="false" data-filter="on_now">Зі світлом зараз</button>
-            <button class="seg-btn" id="matrixFilterSaved" type="button" aria-pressed="false" data-filter="saved">Збережені</button>
-          </div>
-        </div>
-
-        <div class="matrix-scroll">
-          <table class="matrix-table" id="matrixTable" aria-label="Зведена матриця відключень по чергах"></table>
-        </div>
-      </section>
-    </section>
-
-    <footer class="app-footer" id="footer">
-      <span id="footerUpdated">Завантажую актуальні дані…</span>
-      <span>Неофіційний застосунок · Дані ДТЕК ДнЕМ / ЦЕК / YASNO · Налаштування лише у вашому браузері</span>
-    </footer>
-
   </div>
 
-  <!-- Settings Dialog -->
-  <dialog id="settingsDialog" aria-labelledby="settingsTitle">
-    <div class="dialog-body">
-      <div class="dialog-head">
-        <h2 id="settingsTitle">Сповіщення, API та дані</h2>
-        <button class="icon-btn" id="btnCloseSettings" type="button" aria-label="Закрити">✕</button>
-      </div>
+  <footer class="foot">
+    <span id="updated"></span>
+    <button class="link" id="refresh" type="button">Оновити</button>
+  </footer>
+</main>
 
-      <label class="switch-row">
-        <span>Попереджати перед відключенням</span>
-        <input type="checkbox" id="notifyToggle" role="switch">
-      </label>
-
-      <label class="switch-row">
-        <span>Сповіщати про повернення світла</span>
-        <input type="checkbox" id="notifyRestoreToggle" role="switch">
-      </label>
-
-      <div class="field">
-        <span class="field-label">За скільки часу попереджати</span>
-        <div class="seg-control" id="notifyLeadGroup" role="radiogroup" aria-label="Інтервал попередження">
-          <button class="seg-btn" type="button" data-lead="10" aria-pressed="false">10 хв</button>
-          <button class="seg-btn" type="button" data-lead="15" aria-pressed="true">15 хв</button>
-          <button class="seg-btn" type="button" data-lead="30" aria-pressed="false">30 хв</button>
-          <button class="seg-btn" type="button" data-lead="60" aria-pressed="false">1 год</button>
-        </div>
-      </div>
-
-      <button class="btn" id="btnTestNotification" type="button">Надіслати тестове сповіщення</button>
-
-      <div style="border-top:1px solid var(--border);padding-top:14px;display:flex;flex-direction:column;gap:8px">
-        <label class="field-label" for="apiBaseUrlInput">API-сервер (для живого пошуку всіх адрес області)</label>
-        <input class="input" id="apiBaseUrlInput" type="url" placeholder="https://your-app.vercel.app (порожньо = поточний хост)">
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button class="btn btn-sm btn-primary" id="btnSaveApiUrl" type="button">Підключити API</button>
-          <button class="btn btn-sm" id="btnClearApiUrl" type="button">Скинути</button>
-        </div>
-      </div>
-
-      <div style="border-top:1px solid var(--border);padding-top:14px;display:flex;flex-direction:column;gap:10px">
-        <span class="field-label">Резервна копія локацій (JSON)</span>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button class="btn btn-sm" id="btnExportBackup" type="button">Експортувати JSON</button>
-          <label class="btn btn-sm" for="importBackupInput">Імпортувати JSON</label>
-          <input id="importBackupInput" type="file" accept="application/json,.json" hidden>
-        </div>
-      </div>
+<dialog id="dlg">
+  <form class="dlg" id="addrForm" method="dialog" autocomplete="off">
+    <h2>Адреса</h2>
+    <div class="field">
+      <label for="cityIn">Населений пункт</label>
+      <input id="cityIn" placeholder="м. Дніпро" autocomplete="off" spellcheck="false">
+      <ul class="sugg" id="cityList" role="listbox" hidden></ul>
     </div>
-  </dialog>
-
-  <!-- Share & Calendar Dialog -->
-  <dialog id="shareDialog" aria-labelledby="shareTitle">
-    <div class="dialog-body">
-      <div class="dialog-head">
-        <h2 id="shareTitle">Поділитись графіком</h2>
-        <button class="icon-btn" id="btnCloseShare" type="button" aria-label="Закрити">✕</button>
-      </div>
-      <textarea class="share-box" id="sharePreviewText" readonly aria-label="Текст графіка для поширення"></textarea>
-      <div style="display:flex;flex-wrap:wrap;gap:8px">
-        <button class="btn btn-primary" id="btnCopyShareText" type="button">Копіювати текст</button>
-        <button class="btn" id="btnNativeShare" type="button" hidden>Поділитись…</button>
-        <button class="btn" id="btnDownloadIcs" type="button">Завантажити .ics у календар</button>
-      </div>
+    <div class="field">
+      <label for="streetIn">Вулиця</label>
+      <input id="streetIn" placeholder="Почни вводити назву" autocomplete="off" spellcheck="false" disabled>
+      <ul class="sugg" id="streetList" role="listbox" hidden></ul>
     </div>
-  </dialog>
+    <div class="field">
+      <label for="houseIn">Будинок</label>
+      <input id="houseIn" placeholder="Номер" autocomplete="off" spellcheck="false" disabled>
+      <ul class="sugg" id="houseList" role="listbox" hidden></ul>
+    </div>
+    <p class="msg" id="dlgMsg" role="status"></p>
+    <div class="btns">
+      <button class="btn ghost" value="cancel" id="dlgCancel">Скасувати</button>
+      <button class="btn primary" id="dlgSave" type="button" disabled>Зберегти</button>
+    </div>
+    <p class="legal">Адреса зберігається лише в цьому браузері. Неофіційний застосунок, не пов'язаний з ДТЕК.</p>
+  </form>
+</dialog>
 
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script type="module" src="app.js?v=6"></script>
+<script type="module" src="app.js?v=7"></script>
 </body>
 </html>
