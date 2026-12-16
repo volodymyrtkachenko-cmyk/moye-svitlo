@@ -143,3 +143,13 @@ dialog.sheet .btns{margin-top:16px}
   .scene .ring{width:min(360px,50vh)}
 }
 @media (max-height:700px){.scene .ring{width:min(70vw,52vh)}}
+
+/* графік поруч зі сценою, без кнопок */
+.cols{display:grid;gap:18px;align-items:start}
+.scene .facts{max-width:520px}
+.sched{margin-top:6px}
+@media (min-width:900px){
+  .app{max-width:1060px}
+  .cols{grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);align-items:center;gap:36px;flex:1}
+  .sched{margin-top:0}
+}

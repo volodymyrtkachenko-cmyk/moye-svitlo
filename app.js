@@ -96,21 +96,42 @@ function runs(arr, val) {
 // На історії з 1 по 16 грудня (18 черг) такий прогноз збігався зі справжнім графіком у 82% півгодинних слотів,
 // усі інші способи (учора, середнє за дні, ротація черг) були на рівні 45–64%.
 const unpack = (str) => (typeof str === 'string' && str.length === SLOTS ? [...str].map(Number) : null);
-function forecastDay(key) {
-  if (!hist?.days || !addr || addr.dsoId !== 301) return null;
-  return unpack(hist.days[addDays(key, -7)]?.[addr.queue]);
+// Способи прогнозу. Застосунок сам обирає той, що точніше вгадував останні дні для вашої черги.
+const FC_METHODS = {
+  week: (get) => get(7),                                    // як тиждень тому
+  vote: (get) => {                                          // більшість із трьох останніх тижнів
+    const a = [7, 14, 21].map(get);
+    return a.some((x) => !x) ? null : a[0].map((_, i) => (a[0][i] + a[1][i] + a[2][i] >= 2 ? 1 : 0));
+  },
+};
+function fcRun(method, key) {
+  const q = addr.queue;
+  return FC_METHODS[method]((k) => unpack(hist.days[addDays(key, -k)]?.[q]));
 }
-function forecastAccuracy(now) {
-  if (!hist?.days || !addr) return null;
+function fcScore(method, key) {      // точність способу на останніх (до 7) днях перед key
   let hit = 0, n = 0, days = 0;
-  for (let k = 1; k <= 14; k++) {
-    const key = addDays(now.key, -k), a = unpack(hist.days[key]?.[addr.queue]), b = forecastDay(key);
-    if (!a || !b) continue;
-    for (let i = 0; i < SLOTS; i++) { n++; if (a[i] === b[i]) hit++; }
+  for (let k = 2; k <= 21 && days < 7; k++) {
+    const d = addDays(key, -k), a = unpack(hist.days[d]?.[addr.queue]), p = a && fcRun(method, d);
+    if (!p) continue;
+    for (let i = 0; i < SLOTS; i++) { n++; if (a[i] === p[i]) hit++; }
     days++;
   }
   return n ? { acc: hit / n, days } : null;
 }
+function forecast(key) {
+  if (!hist?.days || !addr || addr.dsoId !== 301) return null;
+  const week = fcRun('week', key);
+  if (!week) return null;
+  let method = 'week', score = fcScore('week', key);
+  const vote = fcRun('vote', key), vs = vote && fcScore('vote', key);
+  if (vote && vs && vs.days >= 3 && (!score || vs.acc > score.acc + 0.01)) { method = 'vote'; score = vs; }
+  return { data: method === 'vote' ? vote : week, method, score };
+}
+const forecastDay = (key) => forecast(key)?.data || null;
+const FC_TEXT = {
+  week: (key) => `так було в ${wdName(addDays(key, -7))}, ${ddmm(addDays(key, -7))}`,
+  vote: (key) => `більшість із трьох останніх тижнів (${[7, 14, 21].map((k) => ddmm(addDays(key, -k))).join(', ')})`,
+};
 const WD = ['неділя', 'понеділок', 'вівторок', 'середа', 'четвер', 'пʼятниця', 'субота'];
 const wdName = (key) => WD[new Date(key + 'T12:00:00Z').getUTCDay()];
 
@@ -329,10 +350,10 @@ function renderSched(now) {
   r.innerHTML = (fcData ? 'Прогноз: без світла ' : 'Без світла ') + `<b>${String(total).replace('.', ',')} год</b>: ` +
     off.map(([x, y]) => `${hhmm(x)}–${y === SLOTS ? '24:00' : hhmm(y)}`).join(', ');
   if (fcData) {
-    const a = forecastAccuracy(now), src = addDays(key, -7);
+    const f = forecast(key), sc = f?.score;
     const note = document.createElement('span'); note.className = 'fcnote';
-    note.textContent = `ДТЕК ще не опублікував графік на завтра. Це прогноз: так було в ${wdName(src)}, ${ddmm(src)}.` +
-      (a ? ` Для вашої черги такий прогноз збігався зі справжнім графіком на ${Math.round(a.acc * 100)}% (за ${a.days} ${a.days === 1 ? 'день' : 'днів'}).` : '');
+    note.textContent = `ДТЕК ще не опублікував графік на завтра. Це прогноз: ${FC_TEXT[f.method](key)}.` +
+      (sc ? ` Для вашої черги такий прогноз збігався зі справжнім графіком на ${Math.round(sc.acc * 100)}% (за ${sc.days} ${sc.days === 1 ? 'день' : 'днів'}).` : '');
     r.append(note);
   }
 }
@@ -520,7 +541,3 @@ window.addEventListener('online', () => loadSchedule().then(freshen));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); loadSchedule().then(freshen); } });
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 setInterval(tick, 1000);
-const schedDlg = $('schedDlg');
-$('schedBtn').onclick = () => { render(); schedDlg.showModal(); };
-$('schedClose').onclick = () => schedDlg.close();
-schedDlg.addEventListener('click', (e) => { if (e.target === schedDlg) schedDlg.close(); });

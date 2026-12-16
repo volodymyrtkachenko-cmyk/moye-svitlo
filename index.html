@@ -14,7 +14,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=11">
+<link rel="stylesheet" href="style.css?v=12">
 </head>
 <body data-state="none">
 <main class="app">
@@ -27,6 +27,7 @@
     </button>
   </header>
 
+  <div class="cols">
   <section class="scene" id="status" aria-live="polite">
     <div class="ring">
       <svg id="ring" viewBox="0 0 240 240" aria-hidden="true"></svg>
@@ -48,19 +49,16 @@
     <div class="cdw"><small id="cdLabel"></small><b id="cd"></b></div>
     <p class="lead" id="lead"></p>
     <dl class="facts" id="facts"></dl>
-    <button class="more" id="schedBtn" type="button">Графік доби і завтра</button>
   </section>
 
-  <dialog id="schedDlg" class="sheet">
-    <section class="sched" id="sched">
-      <div class="seg" id="days" role="tablist"></div>
-      <div class="bar" id="bar" role="img" aria-label="Графік доби"></div>
-      <div class="scale" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
-      <div class="legend"><span><i class="sw on"></i>Світло є</span><span><i class="sw off"></i>Світла немає</span></div>
-      <p class="ranges" id="ranges"></p>
-      <div class="btns"><button class="btn" id="schedClose" type="button">Закрити</button></div>
-    </section>
-  </dialog>
+  <section class="card sched" id="sched">
+    <div class="seg" id="days" role="tablist"></div>
+    <div class="bar" id="bar" role="img" aria-label="Графік доби"></div>
+    <div class="scale" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+    <div class="legend"><span><i class="sw on"></i>Світло є</span><span><i class="sw off"></i>Світла немає</span></div>
+    <p class="ranges" id="ranges"></p>
+  </section>
+  </div>
 
   <footer class="foot">
     <span id="updated"></span>
@@ -95,6 +93,6 @@
   </form>
 </dialog>
 
-<script type="module" src="app.js?v=11"></script>
+<script type="module" src="app.js?v=12"></script>
 </body>
 </html>
