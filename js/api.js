@@ -21,8 +21,16 @@ const DTEK_CELL = {
   msecond: [0, 2],
 };
 
+// На GitHub Pages немає серверних функцій, тому за замовчуванням ходимо на власний деплой у Vercel.
+const DEFAULT_REMOTE_API = 'https://moye-svitlo.vercel.app';
+
+function defaultApiBaseUrl() {
+  const host = typeof location !== 'undefined' ? location.hostname : '';
+  return host.endsWith('.github.io') ? DEFAULT_REMOTE_API : '';
+}
+
 export function setApiBaseUrl(url) {
-  apiBaseUrl = String(url || '').trim().replace(/\/+$/, '');
+  apiBaseUrl = String(url || '').trim().replace(/\/+$/, '') || defaultApiBaseUrl();
 }
 
 export function getApiBaseUrl() {
