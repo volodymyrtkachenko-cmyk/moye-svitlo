@@ -2,6 +2,8 @@
 const KEY = 'moye-svitlo-v7';
 const SCHED_KEY = 'moye-svitlo-schedule';
 const OWN_KEY = 'moye-svitlo-own';
+const HIST_KEY = 'moye-svitlo-history';
+const GH = 'volodymyrtkachenko-cmyk/moye-svitlo';
 const OWN_FRESH_MIN = 120;   // скільки хвилин дані за адресою вважаємо свіжими
 const SLOTS = 48;
 const REMOTE_API = 'https://moye-svitlo.vercel.app';
@@ -19,6 +21,10 @@ let net = 'idle';     // idle | ok | error
 let day = 0;          // 0 = сьогодні, 1 = завтра
 try { addr = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { addr = null; }
 try { sched = JSON.parse(localStorage.getItem(SCHED_KEY) || 'null'); } catch { sched = null; }
+let hist = null;      // data/history.json: минулі графіки для прогнозу
+try { hist = JSON.parse(localStorage.getItem(HIST_KEY) || 'null'); } catch { hist = null; }
+let checkedAt = Number(localStorage.getItem('moye-svitlo-checked')) || 0;   // коли GitHub востаннє успішно перевірив ДТЕК
+let refreshing = false;
 let own = null;       // data/address.json: жовтий блок ДТЕК «за вашою адресою»
 try { own = JSON.parse(localStorage.getItem(OWN_KEY) || 'null'); } catch { own = null; }
 if (!addr?.queue) addr = null;
@@ -55,11 +61,11 @@ function dtekMs(t) {
 }
 const nowMs = (now) => { const [y, mo, d] = now.key.split('-').map(Number); return Date.UTC(y, mo - 1, d, 0, now.mins); };
 const short = (t) => (t || '').replace(/\.\d{4}$/, '');
+const lastCheck = () => Math.max(Date.parse(own?.fetched) || 0, checkedAt);
 // Дані за адресою діють лише якщо вони свіжі й для тієї ж черги, що збережена в застосунку
 function ownInfo(now) {
   if (!own || !addr || own.queue !== addr.queue || !own.fetched) return null;
-  const f = Date.parse(own.fetched);
-  if (!Number.isFinite(f) || Date.now() - f > OWN_FRESH_MIN * 60000) return null;
+  if (!lastCheck() || Date.now() - lastCheck() > OWN_FRESH_MIN * 60000) return null;
   return own;
 }
 
@@ -85,6 +91,29 @@ function runs(arr, val) {
   return out;
 }
 
+// ---------- прогноз на завтра ----------
+// Графіки ДТЕК повторюються з тижневим циклом: «завтра» схоже на той самий день тижня минулого тижня.
+// На історії з 1 по 16 грудня (18 черг) такий прогноз збігався зі справжнім графіком у 82% півгодинних слотів,
+// усі інші способи (учора, середнє за дні, ротація черг) були на рівні 45–64%.
+const unpack = (str) => (typeof str === 'string' && str.length === SLOTS ? [...str].map(Number) : null);
+function forecastDay(key) {
+  if (!hist?.days || !addr || addr.dsoId !== 301) return null;
+  return unpack(hist.days[addDays(key, -7)]?.[addr.queue]);
+}
+function forecastAccuracy(now) {
+  if (!hist?.days || !addr) return null;
+  let hit = 0, n = 0, days = 0;
+  for (let k = 1; k <= 14; k++) {
+    const key = addDays(now.key, -k), a = unpack(hist.days[key]?.[addr.queue]), b = forecastDay(key);
+    if (!a || !b) continue;
+    for (let i = 0; i < SLOTS; i++) { n++; if (a[i] === b[i]) hit++; }
+    days++;
+  }
+  return n ? { acc: hit / n, days } : null;
+}
+const WD = ['неділя', 'понеділок', 'вівторок', 'середа', 'четвер', 'пʼятниця', 'субота'];
+const wdName = (key) => WD[new Date(key + 'T12:00:00Z').getUTCDay()];
+
 // ---------- відмальовка ----------
 function setState(s) { document.body.dataset.state = s; }
 
@@ -96,7 +125,7 @@ function row(label, value) {
 }
 
 const clock = (abs) => `${pad(Math.floor(abs / 60) % 24)}:${pad(((abs % 60) + 60) % 60)}`;
-const fetchedText = (o) => new Date(o.fetched).toLocaleString('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit' });
+const fetchedText = () => new Date(lastCheck()).toLocaleString('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit' });
 let model = null;   // для живого відліку
 
 // Графік доби, виправлений реальними даними ДТЕК за адресою:
@@ -155,17 +184,19 @@ function renderStatus(now) {
     return finish('none', 'Графіка немає', 'ДТЕК ще не опублікував графік на сьогодні для черги ' + addr.queue + '.');
   }
 
-  const tomorrow = dayData(addDays(now.key, 1));
+  const tomorrowReal = dayData(addDays(now.key, 1));
+  const tomorrow = tomorrowReal || forecastDay(addDays(now.key, 1));
   const seq = tomorrow ? eff.data.concat(tomorrow) : eff.data;
+  const fcMark = (idx) => (!tomorrowReal && idx >= SLOTS ? ' (прогноз)' : '');
   const i0 = Math.min(SLOTS - 1, Math.floor(now.mins / 30));
   const cur = seq[i0];
   let j = i0 + 1; while (j < seq.length && seq[j] === cur) j++;
   let s = i0; while (s > 0 && seq[s - 1] === cur) s--;
   const dateAt = (idx) => ddmm(addDays(now.key, Math.floor(idx / SLOTS)));
-  const at = (idx) => `${hhmm(idx % SLOTS)} ${dateAt(idx)}`;
+  const at = (idx) => `${hhmm(idx % SLOTS)} ${dateAt(idx)}${fcMark(idx)}`;
   const reachesEnd = j >= seq.length;
   const diff = diffText(eff.adj, now);
-  const checked = info ? row('Перевірено', fetchedText(info)) : null;
+  const checked = info ? row('Перевірено', fetchedText()) : null;
 
   if (cur === 1) {
     if (info?.active) {
@@ -184,7 +215,7 @@ function renderStatus(now) {
     }
     finish('off', 'Світла немає',
       reachesEnd ? 'Відновлення не раніше ' + (tomorrow ? 'кінця графіка' : '24:00') + '.'
-        : `Світло з’явиться о ${hhmm(j % SLOTS)}, через ${dur(j * 30 - now.mins)}.`);
+        : `Світло з’явиться о ${hhmm(j % SLOTS)}${fcMark(j)}, через ${dur(j * 30 - now.mins)}.`);
     facts.append(
       row('Причина', 'Стабілізаційне відключення (за графіком)'),
       row('Початок', s === 0 ? 'з минулої доби' : at(s)),
@@ -197,7 +228,7 @@ function renderStatus(now) {
 
   finish('on', 'Світло є',
     reachesEnd ? (tomorrow ? 'Відключень до кінця графіка немає.' : 'Сьогодні більше відключень немає.')
-      : `Наступне відключення о ${hhmm(j % SLOTS)}, через ${dur(j * 30 - now.mins)}.`);
+      : `Наступне відключення о ${hhmm(j % SLOTS)}${fcMark(j)}, через ${dur(j * 30 - now.mins)}.`);
   if (diff) facts.append(row('Відносно графіка', diff));
   if (!reachesEnd) {
     let e = j; while (e < seq.length && seq[e] === 1) e++;
@@ -266,8 +297,11 @@ function renderSched(now) {
     days.append(b);
   });
 
-  const key = addDays(now.key, day), data = day === 0 && addr ? effToday(now, ownInfo(now))?.data || null : dayData(key);
-  const bar = $('bar'); bar.replaceChildren(); bar.classList.toggle('empty', !data);
+  const key = addDays(now.key, day);
+  let data = day === 0 && addr ? effToday(now, ownInfo(now))?.data || null : dayData(key);
+  const fcData = !data && day === 1 ? forecastDay(key) : null;
+  if (fcData) data = fcData;
+  const bar = $('bar'); bar.replaceChildren(); bar.classList.toggle('empty', !data); bar.classList.toggle('fc', !!fcData);
   for (let h = 0; h < 24; h++) {
     const cell = document.createElement('div');
     cell.className = 'hr' + (day === 0 && h < Math.floor(now.mins / 60) ? ' past' : '');
@@ -286,12 +320,19 @@ function renderSched(now) {
 
   const r = $('ranges'); r.replaceChildren();
   if (!addr) { r.innerHTML = '<span class="none">Додай адресу, щоб побачити графік.</span>'; return; }
-  if (!data) { r.innerHTML = `<span class="none">${day ? 'Графік на завтра ще не опубліковано.' : 'Графіка на сьогодні немає.'}</span>`; return; }
+  if (!data) { r.innerHTML = `<span class="none">${day ? 'Графік на завтра ще не опубліковано, а для прогнозу бракує історії.' : 'Графіка на сьогодні немає.'}</span>`; return; }
   const off = runs(data, 1);
   if (!off.length) { r.innerHTML = '<span class="none">Відключень не заплановано.</span>'; return; }
   const total = off.reduce((a, [x, y]) => a + (y - x), 0) / 2;
-  r.innerHTML = `Без світла <b>${String(total).replace('.', ',')} год</b>: ` +
+  r.innerHTML = (fcData ? 'Прогноз: без світла ' : 'Без світла ') + `<b>${String(total).replace('.', ',')} год</b>: ` +
     off.map(([x, y]) => `${hhmm(x)}–${y === SLOTS ? '24:00' : hhmm(y)}`).join(', ');
+  if (fcData) {
+    const a = forecastAccuracy(now), src = addDays(key, -7);
+    const note = document.createElement('span'); note.className = 'fcnote';
+    note.textContent = `ДТЕК ще не опублікував графік на завтра. Це прогноз: так було в ${wdName(src)}, ${ddmm(src)}.` +
+      (a ? ` Для вашої черги такий прогноз збігався зі справжнім графіком на ${Math.round(a.acc * 100)}% (за ${a.days} ${a.days === 1 ? 'день' : 'днів'}).` : '');
+    r.append(note);
+  }
 }
 
 function renderChrome() {
@@ -303,8 +344,8 @@ function renderChrome() {
   const foot = document.querySelector('.foot');
   const upd = updatedText();
   foot.classList.toggle('stale', net === 'error');
-  $('updated').textContent = net === 'error' ? 'Немає зв’язку' + (upd ? ' · показано збережений графік' : '')
-    : ownInfo(kyivNow()) ? `Перевірено о ${fetchedText(own)} · дані ДТЕК` : upd ? `Дані ДТЕК від ${upd.replace(/\.\d{4}/, '')}` : '';
+  $('updated').textContent = refreshing ? 'Перевіряю дані ДТЕК…' : net === 'error' ? 'Немає зв’язку' + (upd ? ' · показано збережений графік' : '')
+    : ownInfo(kyivNow()) ? `Перевірено о ${fetchedText()} · дані ДТЕК` : upd ? `Дані ДТЕК від ${upd.replace(/\.\d{4}/, '')}` : '';
 }
 
 function render() {
@@ -326,19 +367,53 @@ async function loadSchedule(manual) {
   }
   if (data) { sched = data; net = 'ok'; try { localStorage.setItem(SCHED_KEY, JSON.stringify(data)); } catch { /* повний сховок */ } }
   else net = 'error';
-  await loadOwn();
+  await Promise.all([loadOwn(), loadHistory()]);
   $('refresh').textContent = 'Оновити';
   render();
 }
 async function loadOwn() {
-  try {
-    const r = await fetch('data/address.json', { cache: 'no-store' });
-    if (!r.ok) return;
-    const d = await r.json();
-    if (d && typeof d.active === 'boolean') { own = d; localStorage.setItem(OWN_KEY, JSON.stringify(d)); }
-  } catch { /* файлу ще немає: показуємо графік */ }
+  let d = null;
+  try {   // напряму з GitHub: без чекання на перебудову сайту
+    const r = await fetch(`https://api.github.com/repos/${GH}/contents/data/address.json`, { headers: { Accept: 'application/vnd.github.raw+json' }, cache: 'no-store', signal: AbortSignal.timeout(8000) });
+    if (r.ok) d = await r.json();
+  } catch { /* ліміт GitHub або немає мережі */ }
+  if (!d) { try { const r = await fetch('data/address.json', { cache: 'no-store' }); if (r.ok) d = await r.json(); } catch { /* файлу ще немає */ } }
+  if (d && typeof d.active === 'boolean') { own = d; localStorage.setItem(OWN_KEY, JSON.stringify(d)); }
+  await loadChecked();
 }
-$('refresh').onclick = () => loadSchedule(true);
+async function loadChecked() {
+  try {
+    const r = await fetch(`https://api.github.com/repos/${GH}/actions/workflows/fetch-address.yml/runs?per_page=1&status=success`, { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+    const t = Date.parse((await r.json()).workflow_runs?.[0]?.updated_at);
+    if (Number.isFinite(t)) { checkedAt = t; localStorage.setItem('moye-svitlo-checked', String(t)); }
+  } catch { /* лишаємо попереднє значення */ }
+}
+async function loadHistory() {
+  try {
+    const r = await fetch('data/history.json', { cache: 'no-store' });
+    const d = r.ok ? await r.json() : null;
+    if (d?.days) { hist = d; try { localStorage.setItem(HIST_KEY, JSON.stringify(d)); } catch { /* повний сховок */ } }
+  } catch { /* лишаємо збережену історію */ }
+}
+// Просимо сервер негайно перевірити ДТЕК, якщо дані не свіжі, і чекаємо на результат (запуск ~1–2 хв)
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function freshen() {
+  if (!addr || refreshing || Date.now() - lastCheck() < 8 * 60000) return;
+  refreshing = true; renderChrome();
+  try {
+    const r = await getJSON('/api/refresh', 15000);
+    if (r?.ok) {
+      const before = checkedAt, t0 = Date.now();
+      while (Date.now() - t0 < 4 * 60000) {
+        await sleep(10000);
+        await loadChecked();
+        if (checkedAt > before) { await loadOwn(); break; }
+      }
+    }
+  } catch { /* сервер оновлення не налаштований: працюємо з наявними даними */ }
+  refreshing = false; render();
+}
+$('refresh').onclick = () => loadSchedule(true).then(freshen);
 
 // ---------- діалог адреси ----------
 const dlg = $('dlg');
@@ -435,9 +510,9 @@ $('dlgSave').onclick = () => {
 
 // ---------- запуск ----------
 render();
-loadSchedule();
+loadSchedule().then(freshen);
 setInterval(() => { if (!document.hidden && !dlg.open) render(); }, 30000);
 setInterval(() => { if (!document.hidden) loadSchedule(); }, 5 * 60 * 1000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); loadSchedule(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); loadSchedule().then(freshen); } });
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 setInterval(tick, 1000);

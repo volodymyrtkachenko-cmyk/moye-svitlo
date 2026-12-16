@@ -25,10 +25,22 @@ jobs:
           cache: pip
           cache-dependency-path: scripts/requirements.txt
 
+      - name: Кеш браузера Playwright
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('scripts/requirements.txt') }}
+
       - name: Встановити Playwright
         run: |
           pip install -r scripts/requirements.txt
           python -m playwright install --with-deps chromium
+
+      - name: Графік ДТЕК і історія для прогнозу
+        continue-on-error: true
+        run: |
+          python scripts/fetch_dtek.py
+          python scripts/update_history.py
 
       - name: Забрати дані за адресою
         env:
@@ -38,14 +50,15 @@ jobs:
         run: python scripts/fetch_address.py
 
       - name: Зберегти, якщо змінилось
+        if: always()
         run: |
-          if git diff --quiet -- data/address.json && git ls-files --error-unmatch data/address.json >/dev/null 2>&1; then
+          FILES="data/address.json data/schedule.json data/history.json"
+          if git diff --quiet -- $FILES && [ -z "$(git ls-files --others --exclude-standard -- $FILES)" ]; then
             echo "Без змін"; exit 0
           fi
-          [ -f data/address.json ] || { echo "Файлу немає"; exit 0; }
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/address.json
-          git commit -m "Дані за адресою оновлено"
+          git add $FILES
+          git commit -m "Дані оновлено"
           git pull --rebase --autostash
           git push

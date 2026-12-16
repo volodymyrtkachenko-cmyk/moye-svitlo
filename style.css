@@ -49,6 +49,9 @@ button,input{font:inherit;color:inherit}
 .ranges{margin:14px 0 0;font-size:15px}
 .ranges b{font-weight:700}
 .ranges .none{color:var(--muted)}
+.ranges .fcnote{display:block;margin-top:10px;font-size:13px;color:var(--muted)}
+.bar.fc .hr span{opacity:.55;background-image:repeating-linear-gradient(135deg,transparent 0 4px,rgba(0,0,0,.28) 4px 6px)}
+.bar.fc .hr{outline:1px dashed rgba(255,255,255,.18);outline-offset:-1px}
 
 .foot{margin-top:auto;padding-top:22px;display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:13px;color:var(--muted)}
 .foot.stale #updated{color:#ffb020}
