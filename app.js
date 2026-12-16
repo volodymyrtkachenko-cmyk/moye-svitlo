@@ -1,6 +1,8 @@
 // Моє світло: чи є світло за моєю адресою і коли воно зміниться.
 const KEY = 'moye-svitlo-v7';
 const SCHED_KEY = 'moye-svitlo-schedule';
+const OWN_KEY = 'moye-svitlo-own';
+const OWN_FRESH_MIN = 120;   // скільки хвилин дані за адресою вважаємо свіжими
 const SLOTS = 48;
 const REMOTE_API = 'https://moye-svitlo.vercel.app';
 
@@ -17,6 +19,8 @@ let net = 'idle';     // idle | ok | error
 let day = 0;          // 0 = сьогодні, 1 = завтра
 try { addr = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { addr = null; }
 try { sched = JSON.parse(localStorage.getItem(SCHED_KEY) || 'null'); } catch { sched = null; }
+let own = null;       // data/address.json: жовтий блок ДТЕК «за вашою адресою»
+try { own = JSON.parse(localStorage.getItem(OWN_KEY) || 'null'); } catch { own = null; }
 if (!addr?.queue) addr = null;
 
 // ---------- час (завжди за Києвом) ----------
@@ -43,6 +47,21 @@ const dur = (min) => {
   if (!h && !m) return 'менше хвилини';
   return (h ? `${h} год` : '') + (h && m ? ' ' : '') + (m ? `${m} хв` : '');
 };
+
+// «04:19 16.12.2026» -> хвилини від епохи у «київській» шкалі (як kyivNow)
+function dtekMs(t) {
+  const m = /^(\d{1,2}):(\d{2}) (\d{2})\.(\d{2})\.(\d{4})$/.exec(t || '');
+  return m ? Date.UTC(+m[5], +m[4] - 1, +m[3], +m[1], +m[2]) : null;
+}
+const nowMs = (now) => { const [y, mo, d] = now.key.split('-').map(Number); return Date.UTC(y, mo - 1, d, 0, now.mins); };
+const short = (t) => (t || '').replace(/\.\d{4}$/, '');
+// Дані за адресою діють лише якщо вони свіжі й для тієї ж черги, що збережена в застосунку
+function ownInfo(now) {
+  if (!own || !addr || own.queue !== addr.queue || !own.fetched) return null;
+  const f = Date.parse(own.fetched);
+  if (!Number.isFinite(f) || Date.now() - f > OWN_FRESH_MIN * 60000) return null;
+  return own;
+}
 
 // ---------- графік ----------
 function dayData(key) {
@@ -89,6 +108,19 @@ function renderStatus(now) {
     return finish('none', 'Графіка немає', 'ДТЕК ще не опублікував графік на сьогодні для черги ' + addr.queue + '.');
   }
 
+  const info = ownInfo(now);
+  if (info && info.active) {
+    const end = dtekMs(info.end), wait = end ? Math.round((end - nowMs(now)) / 60000) : null;
+    finish('off', 'Світла немає',
+      wait != null && wait > 0 ? `Світло з’явиться орієнтовно о ${info.end.slice(0, 5)}, через ${dur(wait)}.` : 'Очікуємо відновлення.');
+    facts.append(
+      row('Причина', (info.reason || 'Відключення').replace(/\s*\(.*\)\s*$/, '')),
+      row('Початок', short(info.start) || '—'),
+      row('Орієнтовне відновлення', info.end ? `до ${short(info.end)}` : 'невідомо'),
+      row('Інформацію оновлено', new Date(info.fetched).toLocaleString('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }).replace(', ', ' ')),
+    );
+    return;
+  }
   const tomorrow = dayData(addDays(now.key, 1));
   const seq = tomorrow ? today.concat(tomorrow) : today;
   const i0 = Math.min(SLOTS - 1, Math.floor(now.mins / 30));
@@ -192,8 +224,17 @@ async function loadSchedule(manual) {
   }
   if (data) { sched = data; net = 'ok'; try { localStorage.setItem(SCHED_KEY, JSON.stringify(data)); } catch { /* повний сховок */ } }
   else net = 'error';
+  await loadOwn();
   $('refresh').textContent = 'Оновити';
   render();
+}
+async function loadOwn() {
+  try {
+    const r = await fetch('data/address.json', { cache: 'no-store' });
+    if (!r.ok) return;
+    const d = await r.json();
+    if (d && typeof d.active === 'boolean') { own = d; localStorage.setItem(OWN_KEY, JSON.stringify(d)); }
+  } catch { /* файлу ще немає: показуємо графік */ }
 }
 $('refresh').onclick = () => loadSchedule(true);
 
