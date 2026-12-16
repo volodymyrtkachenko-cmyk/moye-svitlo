@@ -125,7 +125,30 @@ function forecast(key) {
   let method = 'week', score = fcScore('week', key);
   const vote = fcRun('vote', key), vs = vote && fcScore('vote', key);
   if (vote && vs && vs.days >= 3 && (!score || vs.acc > score.acc + 0.01)) { method = 'vote'; score = vs; }
-  return { data: method === 'vote' ? vote : week, method, score };
+  return { data: method === 'vote' ? vote : week, method, score, unsure: fcUnsure(key, addr.queue) };
+}
+// Години, де минулі тижні розходяться між собою: там прогноз ненадійний
+function fcUnsure(key, q) {
+  const w = [7, 14, 21].map((k) => unpack(hist.days[addDays(key, -k)]?.[q])).filter(Boolean);
+  if (w.length < 2) return null;
+  return w[0].map((_, i) => w.some((x) => x[i] !== w[0][i]));
+}
+// Як часто прогноз вгадує там, де тижні збіглись і де розійшлись (за всією накопиченою історією ДТЕК ДнЕМ)
+let relCache = null;
+function fcReliability() {
+  if (!hist?.days) return null;
+  const sig = Object.keys(hist.days).length;
+  if (relCache?.sig === sig) return relCache.v;
+  const t = { agree: [0, 0], split: [0, 0] };
+  for (const key of Object.keys(hist.days)) {
+    for (const q of Object.keys(hist.days[key])) {
+      const act = unpack(hist.days[key][q]), w7 = unpack(hist.days[addDays(key, -7)]?.[q]), m = act && w7 && fcUnsure(key, q);
+      if (!m) continue;
+      for (let i = 0; i < SLOTS; i++) { const b = m[i] ? t.split : t.agree; b[1]++; if (w7[i] === act[i]) b[0]++; }
+    }
+  }
+  const v = t.agree[1] > 200 && t.split[1] > 100 ? { agree: t.agree[0] / t.agree[1], split: t.split[0] / t.split[1] } : null;
+  relCache = { sig, v }; return v;
 }
 const forecastDay = (key) => forecast(key)?.data || null;
 const FC_TEXT = {
@@ -322,8 +345,9 @@ function renderSched(now) {
 
   const key = addDays(now.key, day);
   let data = day === 0 && addr ? effToday(now, ownInfo(now))?.data || null : dayData(key);
-  const fcData = !data && day === 1 ? forecastDay(key) : null;
+  const fc = !data && day === 1 ? forecast(key) : null, fcData = fc?.data || null;
   if (fcData) data = fcData;
+  $('sched').classList.toggle('hasfc', !!fcData);
   const bar = $('bar'); bar.replaceChildren(); bar.classList.toggle('empty', !data); bar.classList.toggle('fc', !!fcData);
   for (let h = 0; h < 24; h++) {
     const cell = document.createElement('div');
@@ -331,6 +355,7 @@ function renderSched(now) {
     for (let k = 0; k < 2; k++) {
       const sp = document.createElement('span');
       if (data && data[h * 2 + k] === 1) sp.className = 'off';
+      if (fc?.unsure?.[h * 2 + k]) sp.classList.add('unsure');
       cell.append(sp);
     }
     if (data) cell.title = `${pad(h)}:00–${pad(h + 1)}:00`;
@@ -350,10 +375,11 @@ function renderSched(now) {
   r.innerHTML = (fcData ? 'Прогноз: без світла ' : 'Без світла ') + `<b>${String(total).replace('.', ',')} год</b>: ` +
     off.map(([x, y]) => `${hhmm(x)}–${y === SLOTS ? '24:00' : hhmm(y)}`).join(', ');
   if (fcData) {
-    const f = forecast(key), sc = f?.score;
+    const sc = fc.score, rel = fcReliability(), unsureH = (fc.unsure || []).filter(Boolean).length / 2;
     const note = document.createElement('span'); note.className = 'fcnote';
-    note.textContent = `ДТЕК ще не опублікував графік на завтра. Це прогноз: ${FC_TEXT[f.method](key)}.` +
-      (sc ? ` Для вашої черги такий прогноз збігався зі справжнім графіком на ${Math.round(sc.acc * 100)}% (за ${sc.days} ${sc.days === 1 ? 'день' : 'днів'}).` : '');
+    note.textContent = `ДТЕК ще не опублікував графік на завтра. Це прогноз: ${FC_TEXT[fc.method](key)}.` +
+      (sc ? ` Для вашої черги такий прогноз збігався зі справжнім графіком на ${Math.round(sc.acc * 100)}% (за ${sc.days} ${sc.days === 1 ? 'день' : 'днів'}).` : '') +
+      (unsureH && rel ? ` Жовтим позначено ${String(unsureH).replace('.', ',')} год, де минулі тижні розходяться: там прогноз вгадує лише ~${Math.round(rel.split * 100)}%, решта ~${Math.round(rel.agree * 100)}%.` : '');
     r.append(note);
   }
 }
