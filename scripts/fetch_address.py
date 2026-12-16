@@ -125,7 +125,13 @@ def main() -> int:
     }
 
     old = json.loads(OUT.read_text("utf-8")) if OUT.exists() else {}
-    if {k: v for k, v in old.items() if k != "fetched"} == data:
+    same = {k: v for k, v in old.items() if k != "fetched"} == data
+    try:
+        age = (dt.datetime.now(KYIV) - dt.datetime.fromisoformat(old["fetched"])).total_seconds() / 60
+    except Exception:  # noqa: BLE001
+        age = 1e9
+    # Дані не змінились і перевірка свіжа (до години): не створюємо зайвий коміт
+    if same and age < 55:
         print("Без змін:", "відключення" if data["active"] else "світло є")
         return 0
     data["fetched"] = dt.datetime.now(KYIV).isoformat(timespec="minutes")
