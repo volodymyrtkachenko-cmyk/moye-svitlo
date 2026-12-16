@@ -14,7 +14,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=10">
+<link rel="stylesheet" href="style.css?v=11">
 </head>
 <body data-state="none">
 <main class="app">
@@ -27,22 +27,40 @@
     </button>
   </header>
 
-  <div class="cols">
-    <section class="card status" id="status" aria-live="polite">
-      <div class="state"><i class="dot"></i><span id="stateText">Завантаження…</span></div>
-      <div class="ring"><svg id="ring" viewBox="0 0 240 240" aria-hidden="true"></svg><div class="ring-c"><small id="cdLabel"></small><b id="cd"></b></div></div>
-      <p class="lead" id="lead"></p>
-      <dl class="facts" id="facts"></dl>
-    </section>
+  <section class="scene" id="status" aria-live="polite">
+    <div class="ring">
+      <svg id="ring" viewBox="0 0 240 240" aria-hidden="true"></svg>
+      <svg class="bulb" id="bulb" viewBox="0 0 100 130" aria-hidden="true">
+        <defs>
+          <radialGradient id="gl" cx="50%" cy="38%" r="62%">
+            <stop offset="0" stop-color="#fffbe0"/><stop offset=".55" stop-color="#ffd54a"/><stop offset="1" stop-color="#ff9f1a"/>
+          </radialGradient>
+        </defs>
+        <path class="glass" d="M50 5C26 5 12 23 12 44c0 15 8 23 15 33 4 6 5 11 5 19h36c0-8 1-13 5-19 7-10 15-18 15-33C88 23 74 5 50 5Z"/>
+        <path class="fil" d="M41 96V72l5-12 4 13 4-13 5 12v24"/>
+        <path class="shine" d="M22 42c0-12 8-22 19-27"/>
+        <rect class="base" x="32" y="98" width="36" height="7" rx="2.5"/>
+        <rect class="base" x="32" y="107" width="36" height="7" rx="2.5"/>
+        <path class="base" d="M36 116h28l-5 9H41Z"/>
+      </svg>
+    </div>
+    <div class="state"><i class="dot"></i><span id="stateText">Завантаження…</span></div>
+    <div class="cdw"><small id="cdLabel"></small><b id="cd"></b></div>
+    <p class="lead" id="lead"></p>
+    <dl class="facts" id="facts"></dl>
+    <button class="more" id="schedBtn" type="button">Графік доби і завтра</button>
+  </section>
 
-    <section class="card sched" id="sched">
+  <dialog id="schedDlg" class="sheet">
+    <section class="sched" id="sched">
       <div class="seg" id="days" role="tablist"></div>
       <div class="bar" id="bar" role="img" aria-label="Графік доби"></div>
       <div class="scale" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
       <div class="legend"><span><i class="sw on"></i>Світло є</span><span><i class="sw off"></i>Світла немає</span></div>
       <p class="ranges" id="ranges"></p>
+      <div class="btns"><button class="btn" id="schedClose" type="button">Закрити</button></div>
     </section>
-  </div>
+  </dialog>
 
   <footer class="foot">
     <span id="updated"></span>
@@ -77,6 +95,6 @@
   </form>
 </dialog>
 
-<script type="module" src="app.js?v=10"></script>
+<script type="module" src="app.js?v=11"></script>
 </body>
 </html>

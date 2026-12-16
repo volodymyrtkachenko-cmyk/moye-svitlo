@@ -103,8 +103,43 @@ dialog::backdrop{background:rgba(0,0,0,.65);backdrop-filter:blur(3px)}
 @media (max-width:520px){.top{flex-wrap:wrap}.addr{max-width:100%;width:100%;justify-content:space-between}}
 @media (min-width:900px){
   .app{max-width:1040px;padding-top:28px}
-  .cols{grid-template-columns:1fr 1fr;align-items:start;gap:18px}
   .card{padding:28px}
   .bar{height:56px}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* ---------- сцена з лампочкою ---------- */
+.app{max-width:560px}
+.scene{position:relative;display:flex;flex-direction:column;align-items:center;text-align:center;padding:8px 0 4px;animation:rise .5s ease both}
+.scene .ring{width:min(86vw,360px,52vh);margin:4px auto 6px}
+.ring-c{display:none}
+.ring svg.bulb{position:absolute;left:50%;top:50%;width:36%;height:auto;transform:translate(-50%,-54%);overflow:visible}
+.bulb .glass{fill:#1c2027;stroke:#3b424d;stroke-width:2;transition:fill .6s,filter .6s}
+.bulb .fil{fill:none;stroke:#4a525e;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;transition:stroke .6s}
+.bulb .shine{fill:none;stroke:#fff;stroke-width:2.5;stroke-linecap:round;opacity:.08}
+.bulb .base{fill:#59616d}
+body[data-state="on"] .bulb .glass{fill:url(#gl);stroke:#ffe38a;filter:drop-shadow(0 0 14px rgba(255,200,60,.85)) drop-shadow(0 0 40px rgba(255,170,30,.5));animation:glow 3.2s ease-in-out infinite}
+body[data-state="on"] .bulb .fil{stroke:#fff3b0}
+body[data-state="on"] .bulb .shine{opacity:.55}
+body[data-state="off"] .bulb .glass{animation:none}
+body[data-soon="1"][data-state="on"] .bulb .glass{animation:flicker 1.6s steps(1) infinite}
+body[data-soon="1"][data-state="off"] .bulb .fil{stroke:#ff9f1a;animation:warm 2.2s ease-in-out infinite}
+body[data-soon="1"][data-state="off"] .bulb .glass{fill:#2a2118}
+.state{font-size:clamp(22px,6vw,30px)}
+.cdw{margin-top:6px}
+.cdw small{display:block;color:var(--muted);font-size:14px;font-weight:600;min-height:1.2em}
+.cdw b{display:block;font-size:clamp(44px,15vw,76px);line-height:1.02;font-weight:800;letter-spacing:-.03em;color:var(--accent);text-shadow:0 0 36px var(--glow);min-height:1.05em}
+.scene .lead{margin:8px 0 0;font-size:17px;max-width:30em}
+.scene .facts{width:100%;margin-top:18px;text-align:left}
+.more{margin-top:18px;height:44px;padding:0 20px;border-radius:22px;border:1px solid var(--line);background:rgba(255,255,255,.05);font-weight:700;font-size:14px;cursor:pointer}
+.more:hover{background:rgba(255,255,255,.1)}
+dialog.sheet{width:min(520px,calc(100% - 20px));padding:20px;margin:auto auto 10px}
+dialog.sheet .btns{margin-top:16px}
+@keyframes glow{50%{filter:drop-shadow(0 0 20px rgba(255,200,60,1)) drop-shadow(0 0 56px rgba(255,170,30,.7))}}
+@keyframes flicker{0%{opacity:1}12%{opacity:.35}20%{opacity:1}55%{opacity:.6}62%{opacity:1}100%{opacity:1}}
+@keyframes warm{50%{stroke:#ffd27a}}
+@media (min-width:900px){
+  .app{max-width:560px}
+  .scene .ring{width:min(360px,50vh)}
+}
+@media (max-height:700px){.scene .ring{width:min(70vw,52vh)}}

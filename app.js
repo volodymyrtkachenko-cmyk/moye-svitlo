@@ -271,6 +271,7 @@ function tick() {
   const label = $('cdLabel'), cd = $('cd');
   const prog = document.getElementById('prog');
   if (!model || !model.target) {
+    document.body.dataset.soon = '0';
     label.textContent = !addr ? '' : model ? 'без змін до кінця графіка' : '';
     cd.textContent = !addr ? '' : model ? '✓' : (document.body.dataset.state === 'off' ? '…' : '');
     if (prog) prog.setAttribute('stroke-dasharray', '0 100');
@@ -280,6 +281,7 @@ function tick() {
   const left = model.target * 60 - nowSec;
   if (left <= 0) { render(); return; }
   label.textContent = model.label; cd.textContent = hms(left);
+  document.body.dataset.soon = left <= 1800 ? '1' : '0';   // менше пів години до зміни: лампочка «нервує»
   if (prog) {
     const total = model.target * 60 - model.start * 60;
     const p = total > 0 ? Math.max(0, Math.min(1, (nowSec - model.start * 60) / total)) : 0;
@@ -373,7 +375,7 @@ async function loadSchedule(manual) {
 }
 async function loadOwn() {
   let d = null;
-  try {   // напряму з GitHub: без чекання на перебудову сайту
+  if (qs.get('gh') !== '0') try {   // напряму з GitHub: без чекання на перебудову сайту
     const r = await fetch(`https://api.github.com/repos/${GH}/contents/data/address.json`, { headers: { Accept: 'application/vnd.github.raw+json' }, cache: 'no-store', signal: AbortSignal.timeout(8000) });
     if (r.ok) d = await r.json();
   } catch { /* ліміт GitHub або немає мережі */ }
@@ -382,6 +384,7 @@ async function loadOwn() {
   await loadChecked();
 }
 async function loadChecked() {
+  if (qs.get('gh') === '0') return;
   try {
     const r = await fetch(`https://api.github.com/repos/${GH}/actions/workflows/fetch-address.yml/runs?per_page=1&status=success`, { cache: 'no-store', signal: AbortSignal.timeout(8000) });
     const t = Date.parse((await r.json()).workflow_runs?.[0]?.updated_at);
@@ -512,7 +515,12 @@ $('dlgSave').onclick = () => {
 render();
 loadSchedule().then(freshen);
 setInterval(() => { if (!document.hidden && !dlg.open) render(); }, 30000);
-setInterval(() => { if (!document.hidden) loadSchedule(); }, 5 * 60 * 1000);
+setInterval(() => { if (!document.hidden && !dlg.open) loadSchedule().then(freshen); }, 3 * 60 * 1000);
+window.addEventListener('online', () => loadSchedule().then(freshen));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); loadSchedule().then(freshen); } });
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 setInterval(tick, 1000);
+const schedDlg = $('schedDlg');
+$('schedBtn').onclick = () => { render(); schedDlg.showModal(); };
+$('schedClose').onclick = () => schedDlg.close();
+schedDlg.addEventListener('click', (e) => { if (e.target === schedDlg) schedDlg.close(); });
