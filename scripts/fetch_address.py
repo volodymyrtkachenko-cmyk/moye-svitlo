@@ -1,0 +1,139 @@
+"""Забирає з сайту ДТЕК ДнЕМ інформацію «за вашою адресою» (жовтий блок на сторінці відключень).
+
+Адреса береться зі змінних середовища DTEK_CITY, DTEK_STREET, DTEK_HOUSE
+(у GitHub Actions це секрети репозиторію) і НЕ записується у вихідний файл.
+
+Сайт ДТЕК захищений від ботів, тому сторінка відкривається справжнім браузером
+(Playwright), а запит адреси виконується зсередини цієї сторінки.
+
+Результат: data/address.json
+  {"active": bool, "reason": "...", "start": "04:19 16.12.2026", "end": "10:30 16.12.2026",
+   "queue": "3.1", "dtek_updated": "...", "fetched": "..."}
+"""
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import json
+import os
+import sys
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+URL = "https://www.dtek-dnem.com.ua/ua/shutdowns"
+KYIV = ZoneInfo("Europe/Kyiv")
+OUT = Path(__file__).resolve().parent.parent / "data" / "address.json"
+
+LATIN_TO_CYR = str.maketrans("ABCEHIKMOPTXaceiopxy", "АВСЕНІКМОРТХасеіорху")
+
+JS_HOME = """
+async ({city, street}) => {
+  const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+  const ajax = document.querySelector('meta[name="ajaxUrl"]')?.content || '/ua/ajax';
+  const now = new Date();
+  const p = n => String(n).padStart(2, '0');
+  const upd = `${p(now.getDate())}.${p(now.getMonth()+1)}.${now.getFullYear()} ${p(now.getHours())}:${p(now.getMinutes())}`;
+  const body = new URLSearchParams();
+  body.append('method', 'getHomeNum');
+  body.append('data[0][name]', 'city');   body.append('data[0][value]', city);
+  body.append('data[1][name]', 'street'); body.append('data[1][value]', street);
+  body.append('data[2][name]', 'updateFact'); body.append('data[2][value]', upd);
+  try {
+    const r = await fetch(ajax, {method: 'POST', body,
+      headers: {'X-CSRF-Token': csrf, 'X-Requested-With': 'XMLHttpRequest'}});
+    const text = await r.text();
+    try { return {home: JSON.parse(text), err: null}; }
+    catch (e) { return {home: null, err: 'HTTP ' + r.status + ': ' + text.slice(0, 200)}; }
+  } catch (e) { return {home: null, err: String(e)}; }
+}
+"""
+
+
+def norm_house(h: str) -> str:
+    return h.strip().translate(LATIN_TO_CYR).replace(" ", "").upper()
+
+
+def extract(html: str, name: str):
+    marker = f"DisconSchedule.{name} = "
+    i = html.find(marker)
+    if i < 0:
+        return None
+    obj, _ = json.JSONDecoder().raw_decode(html[i + len(marker):])
+    return obj
+
+
+async def fetch(city: str, street: str) -> tuple[dict, str]:
+    from playwright.async_api import async_playwright
+
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(args=["--no-sandbox"])
+        ctx = await browser.new_context(locale="uk-UA", timezone_id="Europe/Kyiv", user_agent=(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/131.0 Safari/537.36"))
+        page = await ctx.new_page()
+        try:
+            last = "невідома помилка"
+            for attempt in range(3):
+                await page.goto(URL, wait_until="networkidle", timeout=60_000)
+                try:
+                    await page.wait_for_selector('meta[name="csrf-token"]', state="attached", timeout=30_000)
+                except Exception:  # noqa: BLE001
+                    last = "сторінка без csrf-токена (ймовірно, захист від ботів)"
+                    await page.wait_for_timeout(5_000)
+                    continue
+                html = await page.content()
+                res = await page.evaluate(JS_HOME, {"city": city, "street": street})
+                if res.get("home"):
+                    fact = extract(html, "fact") or {}
+                    return res["home"], fact.get("update", "")
+                last = res.get("err") or "порожня відповідь"
+                await page.wait_for_timeout(5_000)
+            raise RuntimeError(last)
+        finally:
+            await browser.close()
+
+
+def main() -> int:
+    city, street, house = (os.environ.get(k, "").strip() for k in ("DTEK_CITY", "DTEK_STREET", "DTEK_HOUSE"))
+    if not (city and street and house):
+        print("Задай DTEK_CITY, DTEK_STREET, DTEK_HOUSE", file=sys.stderr)
+        return 2
+    try:
+        home, updated = asyncio.run(fetch(city, street))
+    except Exception as e:  # noqa: BLE001
+        print("Не вдалося отримати дані ДТЕК:", e, file=sys.stderr)
+        return 1
+
+    houses = (home.get("data") or {})
+    want = norm_house(house)
+    key = next((k for k in houses if norm_house(k) == want), None)
+    if key is None:
+        print(f"Будинок не знайдено серед {len(houses)} будинків вулиці", file=sys.stderr)
+        return 1
+    h = houses[key] or {}
+    groups = h.get("sub_type_reason") or []
+    reason = (h.get("sub_type") or "").strip()
+    start = (h.get("start_date") or "").strip()
+    end = (h.get("end_date") or "").strip()
+    data = {
+        "active": bool(start or reason),
+        "reason": reason,
+        "start": start,
+        "end": end,
+        "queue": groups[0].replace("GPV", "") if groups else "",
+        "dtek_updated": updated,
+    }
+
+    old = json.loads(OUT.read_text("utf-8")) if OUT.exists() else {}
+    if {k: v for k, v in old.items() if k != "fetched"} == data:
+        print("Без змін:", "відключення" if data["active"] else "світло є")
+        return 0
+    data["fetched"] = dt.datetime.now(KYIV).isoformat(timespec="minutes")
+    OUT.parent.mkdir(exist_ok=True)
+    OUT.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", "utf-8")
+    print("Оновлено:", "відключення" if data["active"] else "світло є", "· черга", data["queue"])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

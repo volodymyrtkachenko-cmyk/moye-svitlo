@@ -1,0 +1,51 @@
+name: Дані за адресою
+
+on:
+  schedule:
+    - cron: "9,29,49 * * * *"   # кожні 20 хв, не на початку години (там GitHub найбільш завантажений)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fetch-address
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: scripts/requirements.txt
+
+      - name: Встановити Playwright
+        run: |
+          pip install -r scripts/requirements.txt
+          python -m playwright install --with-deps chromium
+
+      - name: Забрати дані за адресою
+        env:
+          DTEK_CITY: ${{ secrets.DTEK_CITY }}
+          DTEK_STREET: ${{ secrets.DTEK_STREET }}
+          DTEK_HOUSE: ${{ secrets.DTEK_HOUSE }}
+        run: python scripts/fetch_address.py
+
+      - name: Зберегти, якщо змінилось
+        run: |
+          if git diff --quiet -- data/address.json && git ls-files --error-unmatch data/address.json >/dev/null 2>&1; then
+            echo "Без змін"; exit 0
+          fi
+          [ -f data/address.json ] || { echo "Файлу немає"; exit 0; }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/address.json
+          git commit -m "Дані за адресою оновлено"
+          git pull --rebase --autostash
+          git push
