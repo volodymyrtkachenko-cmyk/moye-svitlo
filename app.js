@@ -95,34 +95,68 @@ function row(label, value) {
   div.append(dt, dd); return div;
 }
 
+const clock = (abs) => `${pad(Math.floor(abs / 60) % 24)}:${pad(((abs % 60) + 60) % 60)}`;
+const fetchedText = (o) => new Date(o.fetched).toLocaleString('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit' });
+let model = null;   // для живого відліку
+
+// Графік доби, виправлений реальними даними ДТЕК за адресою:
+// відключення почалось пізніше/раніше, світло дали раніше або поза графіком.
+function effToday(now, info) {
+  const base = dayData(now.key) || (info?.active ? new Array(SLOTS).fill(0) : null);
+  if (!base) return null;
+  const data = base.slice(); let adj = null;
+  if (!info) return { data, base, adj };
+  const d0 = nowMs(now) - now.mins * 60000;
+  const rel = (t) => { const ms = dtekMs(t); return ms == null ? null : (ms - d0) / 60000; };
+  const sched = runs(base, 1).map(([x, y]) => [x * 30, y * 30]);
+  const nowSlot = Math.min(SLOTS - 1, Math.floor(now.mins / 30));
+  if (info.active) {
+    const s = rel(info.start) ?? now.mins;
+    const endRaw = rel(info.end);
+    const e = endRaw != null && endRaw > now.mins ? endRaw : now.mins + 30;
+    for (const [x, y] of sched) if (x < e && y > s) for (let i = x / 30; i < y / 30; i++) data[i] = 0;
+    for (let i = 0; i < SLOTS; i++) { const c = i * 30 + 15; if (c >= s && c < e) data[i] = 1; }
+    let best = null, bo = 0;
+    for (const [x, y] of sched) { const o = Math.min(y, e) - Math.max(x, s); if (o > bo) { bo = o; best = [x, y]; } }
+    adj = { type: best ? 'shift' : 'extra', s, e, endRaw, sched: best };
+  } else if (base[nowSlot] === 1) {
+    const r = runs(base, 1).find(([x, y]) => nowSlot >= x && nowSlot < y);
+    for (let i = nowSlot; i < r[1]; i++) data[i] = 0;
+    adj = { type: 'early' };
+  }
+  return { data, base, adj };
+}
+
+function diffText(adj, now) {
+  if (!adj) return '';
+  if (adj.type === 'early') return 'світло з’явилось раніше за графік';
+  if (adj.type === 'extra') return 'відключення поза графіком';
+  const [x, y] = adj.sched, out = [];
+  const ds = adj.s - x;
+  if (Math.abs(ds) >= 15) out.push(`початок на ${dur(Math.abs(ds))} ${ds < 0 ? 'раніше' : 'пізніше'}`);
+  if (adj.endRaw != null) {
+    if (adj.endRaw <= now.mins) out.push('відновлення затримується');
+    else { const de = adj.endRaw - y; if (Math.abs(de) >= 15) out.push(`відновлення на ${dur(Math.abs(de))} ${de < 0 ? 'раніше' : 'пізніше'}`); }
+  }
+  return out.join(', ');
+}
+
 function renderStatus(now) {
-  const facts = $('facts'); facts.replaceChildren();
+  const facts = $('facts'); facts.replaceChildren(); model = null;
   const text = $('stateText'), lead = $('lead');
   const finish = (state, t, l) => { setState(state); text.textContent = t; lead.textContent = l || ''; };
 
   if (!addr) return finish('none', 'Додай адресу', 'Щоб побачити, чи є світло за твоєю адресою і коли воно зміниться.');
-  const today = dayData(now.key);
-  if (!today) {
+  const info = ownInfo(now);
+  const eff = effToday(now, info);
+  if (!eff) {
     if (net === 'error' && !sched) return finish('none', 'Немає даних', 'Не вдалося завантажити графік. Перевір інтернет і натисни «Оновити».');
     if (!sched) return finish('none', 'Завантаження…', '');
     return finish('none', 'Графіка немає', 'ДТЕК ще не опублікував графік на сьогодні для черги ' + addr.queue + '.');
   }
 
-  const info = ownInfo(now);
-  if (info && info.active) {
-    const end = dtekMs(info.end), wait = end ? Math.round((end - nowMs(now)) / 60000) : null;
-    finish('off', 'Світла немає',
-      wait != null && wait > 0 ? `Світло з’явиться орієнтовно о ${info.end.slice(0, 5)}, через ${dur(wait)}.` : 'Очікуємо відновлення.');
-    facts.append(
-      row('Причина', (info.reason || 'Відключення').replace(/\s*\(.*\)\s*$/, '')),
-      row('Початок', short(info.start) || '—'),
-      row('Орієнтовне відновлення', info.end ? `до ${short(info.end)}` : 'невідомо'),
-      row('Інформацію оновлено', new Date(info.fetched).toLocaleString('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }).replace(', ', ' ')),
-    );
-    return;
-  }
   const tomorrow = dayData(addDays(now.key, 1));
-  const seq = tomorrow ? today.concat(tomorrow) : today;
+  const seq = tomorrow ? eff.data.concat(tomorrow) : eff.data;
   const i0 = Math.min(SLOTS - 1, Math.floor(now.mins / 30));
   const cur = seq[i0];
   let j = i0 + 1; while (j < seq.length && seq[j] === cur) j++;
@@ -130,28 +164,96 @@ function renderStatus(now) {
   const dateAt = (idx) => ddmm(addDays(now.key, Math.floor(idx / SLOTS)));
   const at = (idx) => `${hhmm(idx % SLOTS)} ${dateAt(idx)}`;
   const reachesEnd = j >= seq.length;
-  const wait = j * 30 - now.mins;
+  const diff = diffText(eff.adj, now);
+  const checked = info ? row('Перевірено', fetchedText(info)) : null;
 
   if (cur === 1) {
+    if (info?.active) {
+      const known = eff.adj.endRaw != null && eff.adj.endRaw > now.mins;
+      const wait = known ? Math.round(eff.adj.endRaw - now.mins) : null;
+      finish('off', 'Світла немає', known ? `Світло з’явиться орієнтовно о ${clock(eff.adj.endRaw)}, через ${dur(wait)}.` : 'Очікуємо відновлення.');
+      facts.append(
+        row('Причина', (info.reason || 'Відключення').replace(/\s*\(.*\)\s*$/, '')),
+        row('Початок', short(info.start) || '—'),
+        row('Орієнтовне відновлення', info.end ? `до ${short(info.end)}` : 'невідомо'),
+      );
+      if (diff) facts.append(row('Відносно графіка', diff));
+      facts.append(checked);
+      model = { target: known ? eff.adj.endRaw : null, start: eff.adj.s, label: 'до світла' };
+      return;
+    }
     finish('off', 'Світла немає',
       reachesEnd ? 'Відновлення не раніше ' + (tomorrow ? 'кінця графіка' : '24:00') + '.'
-        : `Світло з’явиться о ${hhmm(j % SLOTS)}, через ${dur(wait)}.`);
+        : `Світло з’явиться о ${hhmm(j % SLOTS)}, через ${dur(j * 30 - now.mins)}.`);
     facts.append(
       row('Причина', 'Стабілізаційне відключення (за графіком)'),
       row('Початок', s === 0 ? 'з минулої доби' : at(s)),
       row('Орієнтовне відновлення', reachesEnd ? (tomorrow ? 'після кінця графіка' : 'після 24:00, графік на завтра ще не опубліковано') : `до ${at(j)}`),
     );
-  } else {
-    finish('on', 'Світло є',
-      reachesEnd ? (tomorrow ? 'Відключень до кінця графіка немає.' : 'Сьогодні більше відключень немає.')
-        : `Наступне відключення о ${hhmm(j % SLOTS)}, через ${dur(wait)}.`);
-    if (!reachesEnd) {
-      let e = j; while (e < seq.length && seq[e] === 1) e++;
-      facts.append(row('Наступне відключення', at(j)), row('Орієнтовно до', e >= seq.length ? 'після кінця графіка' : at(e)));
-    }
+    const upd = updatedText(); if (upd) facts.append(row('Графік оновлено', upd.replace(/\.\d{4}/, '')));
+    model = { target: reachesEnd ? null : j * 30, start: s === 0 ? 0 : s * 30, label: 'до світла' };
+    return;
   }
-  const upd = updatedText();
-  if (upd) facts.append(row('Графік оновлено', upd.replace(/\.\d{4}/, '')));
+
+  finish('on', 'Світло є',
+    reachesEnd ? (tomorrow ? 'Відключень до кінця графіка немає.' : 'Сьогодні більше відключень немає.')
+      : `Наступне відключення о ${hhmm(j % SLOTS)}, через ${dur(j * 30 - now.mins)}.`);
+  if (diff) facts.append(row('Відносно графіка', diff));
+  if (!reachesEnd) {
+    let e = j; while (e < seq.length && seq[e] === 1) e++;
+    facts.append(row('Наступне відключення', at(j)), row('Орієнтовно до', e >= seq.length ? 'після кінця графіка' : at(e)));
+  }
+  if (checked) facts.append(checked);
+  else { const upd = updatedText(); if (upd) facts.append(row('Графік оновлено', upd.replace(/\.\d{4}/, ''))); }
+  model = { target: reachesEnd ? null : j * 30, start: s === 0 ? 0 : s * 30, label: 'до відключення' };
+}
+
+// ---------- кільце доби ----------
+const SVGNS = 'http://www.w3.org/2000/svg';
+const svgEl = (name, attrs) => { const e = document.createElementNS(SVGNS, name); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+const pt = (r, deg) => { const a = (deg - 90) * Math.PI / 180; return [120 + r * Math.cos(a), 120 + r * Math.sin(a)]; };
+function arc(r, d0, d1) {
+  const [x0, y0] = pt(r, d0), [x1, y1] = pt(r, d1);
+  return `M${x0.toFixed(2)} ${y0.toFixed(2)}A${r} ${r} 0 0 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+}
+function renderRing(now) {
+  const svg = $('ring'); svg.replaceChildren();
+  const eff = addr ? effToday(now, ownInfo(now)) : null, data = eff?.data;
+  const cur = Math.floor(now.mins / 30);
+  for (let i = 0; i < SLOTS; i++) {
+    const cls = 'seg ' + (data ? (data[i] === 1 ? 'off' : 'on') : 'nil') + (i < cur ? ' past' : '');
+    svg.append(svgEl('path', { d: arc(100, i * 7.5 + .5, i * 7.5 + 7), class: cls }));
+  }
+  [['00', 0], ['06', 90], ['12', 180], ['18', 270]].forEach(([t, deg]) => {
+    const [x, y] = pt(82, deg);
+    const tx = svgEl('text', { x: x.toFixed(1), y: (y + 3.5).toFixed(1), class: 'tk' }); tx.textContent = t; svg.append(tx);
+  });
+  svg.append(svgEl('circle', { cx: 120, cy: 120, r: 70, class: 'trk' }));
+  svg.append(svgEl('circle', { cx: 120, cy: 120, r: 70, class: 'prog', id: 'prog', pathLength: 100, 'stroke-dasharray': '0 100', transform: 'rotate(-90 120 120)' }));
+  const [nx, ny] = pt(100, now.mins / 1440 * 360);
+  svg.append(svgEl('circle', { cx: nx.toFixed(2), cy: ny.toFixed(2), r: 11, class: 'halo' }));
+  svg.append(svgEl('circle', { cx: nx.toFixed(2), cy: ny.toFixed(2), r: 6.5, class: 'needle' }));
+}
+
+const hms = (sec) => { const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60; return `${h}:${pad(m)}:${pad(s)}`; };
+function tick() {
+  const label = $('cdLabel'), cd = $('cd');
+  const prog = document.getElementById('prog');
+  if (!model || !model.target) {
+    label.textContent = !addr ? '' : model ? 'без змін до кінця графіка' : '';
+    cd.textContent = !addr ? '' : model ? '✓' : (document.body.dataset.state === 'off' ? '…' : '');
+    if (prog) prog.setAttribute('stroke-dasharray', '0 100');
+    return;
+  }
+  const n = kyivNow(), nowSec = n.mins * 60 + new Date().getSeconds();
+  const left = model.target * 60 - nowSec;
+  if (left <= 0) { render(); return; }
+  label.textContent = model.label; cd.textContent = hms(left);
+  if (prog) {
+    const total = model.target * 60 - model.start * 60;
+    const p = total > 0 ? Math.max(0, Math.min(1, (nowSec - model.start * 60) / total)) : 0;
+    prog.setAttribute('stroke-dasharray', `${(p * 100).toFixed(2)} 100`);
+  }
 }
 
 function renderSched(now) {
@@ -164,7 +266,7 @@ function renderSched(now) {
     days.append(b);
   });
 
-  const key = addDays(now.key, day), data = dayData(key);
+  const key = addDays(now.key, day), data = day === 0 && addr ? effToday(now, ownInfo(now))?.data || null : dayData(key);
   const bar = $('bar'); bar.replaceChildren(); bar.classList.toggle('empty', !data);
   for (let h = 0; h < 24; h++) {
     const cell = document.createElement('div');
@@ -202,12 +304,12 @@ function renderChrome() {
   const upd = updatedText();
   foot.classList.toggle('stale', net === 'error');
   $('updated').textContent = net === 'error' ? 'Немає зв’язку' + (upd ? ' · показано збережений графік' : '')
-    : upd ? `Дані ДТЕК від ${upd.replace(/\.\d{4}/, '')}` : '';
+    : ownInfo(kyivNow()) ? `Перевірено о ${fetchedText(own)} · дані ДТЕК` : upd ? `Дані ДТЕК від ${upd.replace(/\.\d{4}/, '')}` : '';
 }
 
 function render() {
   const now = kyivNow();
-  renderStatus(now); renderSched(now); renderChrome();
+  renderStatus(now); renderRing(now); renderSched(now); renderChrome(); tick();
 }
 
 // ---------- мережа ----------
@@ -338,3 +440,4 @@ setInterval(() => { if (!document.hidden && !dlg.open) render(); }, 30000);
 setInterval(() => { if (!document.hidden) loadSchedule(); }, 5 * 60 * 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); loadSchedule(); } });
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+setInterval(tick, 1000);

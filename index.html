@@ -14,7 +14,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=8">
+<link rel="stylesheet" href="style.css?v=9">
 </head>
 <body data-state="none">
 <main class="app">
@@ -30,6 +30,7 @@
   <div class="cols">
     <section class="card status" id="status" aria-live="polite">
       <div class="state"><i class="dot"></i><span id="stateText">Завантаження…</span></div>
+      <div class="ring"><svg id="ring" viewBox="0 0 240 240" aria-hidden="true"></svg><div class="ring-c"><small id="cdLabel"></small><b id="cd"></b></div></div>
       <p class="lead" id="lead"></p>
       <dl class="facts" id="facts"></dl>
     </section>
@@ -76,6 +77,6 @@
   </form>
 </dialog>
 
-<script type="module" src="app.js?v=8"></script>
+<script type="module" src="app.js?v=9"></script>
 </body>
 </html>
