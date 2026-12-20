@@ -355,6 +355,14 @@ def normalize(fact: dict) -> dict:
     }
 
 
+def meaningful(data: dict) -> dict:
+    """Дані без позначок часу перевірки: якщо змінились лише вони, новий коміт (і викладка на Vercel) не потрібен."""
+    out = {k: v for k, v in data.items() if k != "fetched"}
+    if isinstance(out.get("dtek_notice"), dict):
+        out["dtek_notice"] = {k: v for k, v in out["dtek_notice"].items() if k != "fetchedAt"}
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--from", dest="src", help="сирий JSON із полем fact замість запиту до API")
@@ -385,7 +393,7 @@ def main() -> int:
 
     OUT.parent.mkdir(exist_ok=True)
     old = json.loads(OUT.read_text("utf-8")) if OUT.exists() else {}
-    if {k: v for k, v in old.items() if k != "fetched"} == data:
+    if meaningful(old) == meaningful(data):
         print("Без змін:", data.get("dtek_updated", ""))
         return 0
     data["fetched"] = dt.datetime.now(KYIV).isoformat(timespec="minutes")
