@@ -1,9 +1,9 @@
 {
- "active": true,
- "reason": "Аварійні ремонтні роботи",
- "start": "07:34 20.12.2026",
- "end": "15:34 20.12.2026",
+ "active": false,
+ "reason": "",
+ "start": "",
+ "end": "",
  "queue": "18.1",
- "dtek_updated": "",
- "fetched": "2026-12-20T14:16+02:00"
+ "dtek_updated": "19.12.2026 22:03",
+ "fetched": "2026-12-20T14:31+02:00"
 }
