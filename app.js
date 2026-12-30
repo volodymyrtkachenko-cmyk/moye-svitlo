@@ -3,11 +3,14 @@ const KEY = 'moye-svitlo-v7';
 const PLACES_KEY = 'moye-svitlo-places-v1';
 const SCHED_KEY = 'moye-svitlo-schedule';
 const OWN_KEY = 'moye-svitlo-own';
+const MANUAL_OWN_KEY = 'moye-svitlo-manual-own-v1';
 const HIST_KEY = 'moye-svitlo-history';
 const NOTIFY_KEY = 'moye-svitlo-notify';
 const NOTIFY_SENT_KEY = 'moye-svitlo-notify-sent';
 const GH = 'volodymyrtkachenko-cmyk/moye-svitlo';
+const DTEK_URL = 'https://www.dtek-dnem.com.ua/ua/shutdowns';
 const OWN_FRESH_MIN = 120;
+const MANUAL_OWN_FRESH_MIN = 360;
 const SLOTS = 48;
 const REMOTE_API = 'https://moye-svitlo.vercel.app';
 
@@ -74,6 +77,8 @@ if (addr && !places.length) {
 let sched = loadJSON(SCHED_KEY, null);
 let hist = loadJSON(HIST_KEY, null);
 let own = loadJSON(OWN_KEY, null);
+let manualOwn = loadJSON(MANUAL_OWN_KEY, {});
+if (!manualOwn || typeof manualOwn !== 'object') manualOwn = {};
 let checkedAt = Number(localStorage.getItem('moye-svitlo-checked')) || 0;
 let notifyOn = localStorage.getItem(NOTIFY_KEY) === '1' && ('Notification' in window) && Notification.permission === 'granted';
 let net = 'idle';   // idle | ok | error
@@ -86,6 +91,8 @@ let editingId = null;
 let manualDso = 301;
 let queuesDso = 301;
 let toastTimer = null;
+let extReady = document.documentElement.dataset.msExt === '1';
+let dtekModalActive = true;
 
 function setActivePlace(place) {
   addr = place ? { ...place, id: makePlaceId(place) } : null;
@@ -107,6 +114,7 @@ function upsertPlace(place) {
 function removePlace(id) {
   places = places.filter((p) => makePlaceId(p) !== id);
   saveJSON(PLACES_KEY, places);
+  if (manualOwn[id]) { delete manualOwn[id]; saveJSON(MANUAL_OWN_KEY, manualOwn); }
   if (addr && makePlaceId(addr) === id) setActivePlace(places[0] || null);
 }
 
@@ -166,10 +174,90 @@ const nowMs = (now) => { const [y, mo, d] = now.key.split('-').map(Number); retu
 const short = (t) => (t || '').replace(/\.\d{4}$/, '');
 const lastCheck = () => Math.max(Date.parse(own?.fetched) || 0, checkedAt);
 
-function ownInfo() {
-  if (!own || !addr || own.blocked || own.queue !== addr.queue || !own.fetched) return null;
+function getManualOwn(place = addr) {
+  if (!place) return null;
+  const entry = manualOwn[makePlaceId(place)];
+  if (!entry || typeof entry.active !== 'boolean' || !entry.fetched) return null;
+  const fetchedMs = Date.parse(entry.fetched) || 0;
+  if (!fetchedMs) return null;
+  // Якщо вказано час відновлення, запис актуальний ще 2 год після нього (макс. 18 год)
+  const ageMin = (Date.now() - fetchedMs) / 60000;
+  if (entry.active && entry.end) {
+    const m = /^(\d{1,2}):(\d{2}) (\d{2})\.(\d{2})\.(\d{4})$/.exec(entry.end);
+    if (m) {
+      const endMsKyiv = Date.UTC(+m[5], +m[4] - 1, +m[3], +m[1], +m[2]);
+      const now = kyivNow();
+      const diffEnd = (endMsKyiv - nowMs(now)) / 60000;
+      if (diffEnd < -120 || ageMin > 1080) return null;
+      return entry;
+    }
+  }
+  if (ageMin > MANUAL_OWN_FRESH_MIN) return null;
+  return entry;
+}
+
+function ownInfo(place = addr) {
+  if (!place) return null;
+  const man = getManualOwn(place);
+  if (man) return man;
+  if (!own || own.blocked || own.queue !== place.queue || !own.fetched) return null;
   if (!lastCheck() || Date.now() - lastCheck() > OWN_FRESH_MIN * 60000) return null;
   return own;
+}
+
+function parseDtekText(raw, now = kyivNow()) {
+  const text = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!text) return null;
+
+  const isOn = /(?:світло\s*є|електроенергі[яюї]\s*є|відключень\s+немає|зафіксовано\s+відключень\s+немає|немає\s+відключень)/i.test(text);
+  const fullDates = [...text.matchAll(/(\d{1,2}:\d{2})\s+(\d{2}\.\d{2}\.\d{4})/g)].map((m) => `${pad(+m[1].split(':')[0])}:${m[1].split(':')[1]} ${m[2]}`);
+
+  const fmtWithDate = (hh, mm, rollIfPast) => {
+    const mins = +hh * 60 + +mm;
+    const dKey = rollIfPast && mins < now.mins - 60 ? addDays(now.key, 1) : now.key;
+    return `${pad(+hh)}:${pad(+mm)} ${ddmm(dKey)}.${dKey.slice(0, 4)}`;
+  };
+
+  let start = '';
+  let end = '';
+  const startMatch = /(?:^|[\s,.;:(])(?:початк[а-яіїєґ']*|вимкнули|відключили|з)(?=[\s:–—-])[^0-9]{0,18}(\d{1,2}:\d{2})(?:\s+(\d{2}\.\d{2}\.\d{4}))?/i.exec(text);
+  const endMatch = /(?:^|[\s,.;:(])(?:відновлен[а-яіїєґ']*|включен[а-яіїєґ']*|очіку[а-яіїєґ']*|увімкн[а-яіїєґ']*|дадуть|до)(?=[\s:–—-])[^0-9]{0,22}(\d{1,2}:\d{2})(?:\s+(\d{2}\.\d{2}\.\d{4}))?/i.exec(text);
+
+  if (startMatch) {
+    start = startMatch[2]
+      ? `${pad(+startMatch[1].split(':')[0])}:${startMatch[1].split(':')[1]} ${startMatch[2]}`
+      : fmtWithDate(+startMatch[1].split(':')[0], +startMatch[1].split(':')[1], false);
+  }
+  if (endMatch) {
+    end = endMatch[2]
+      ? `${pad(+endMatch[1].split(':')[0])}:${endMatch[1].split(':')[1]} ${endMatch[2]}`
+      : fmtWithDate(+endMatch[1].split(':')[0], +endMatch[1].split(':')[1], true);
+  }
+  if (!start && !end && fullDates.length >= 2) {
+    [start, end] = fullDates;
+  } else if (!end && fullDates.length === 1) {
+    end = fullDates[0];
+  } else if (!end) {
+    const bare = /(\d{1,2}):(\d{2})/.exec(text);
+    if (bare && !isOn) end = fmtWithDate(+bare[1], +bare[2], true);
+  }
+
+  let reason = '';
+  if (/екстрені|екстрен/i.test(text)) reason = 'Екстрене відключення';
+  else if (/аварійн/i.test(text)) reason = 'Аварійне відключення';
+  else if (/стабілізаційн|графіку?\s+погодинних|гпв/i.test(text)) reason = 'Стабілізаційне відключення';
+  else if (/планов|ремонт/i.test(text)) reason = 'Планові ремонтні роботи';
+
+  const queueMatch = /(?:черг[аиу]?|підчерг[аиу]?|gpv)\s*[:№]?\s*(\d{1,2}\.\d)/i.exec(text);
+  const active = isOn && !end ? false : true;
+  if (!end && !start && !reason && !isOn) return null;
+  return {
+    active,
+    reason: active ? (reason || 'Відключення (з ДТЕК)') : '',
+    start: active ? start : '',
+    end: active ? end : '',
+    queue: queueMatch ? queueMatch[1] : (addr?.queue || ''),
+  };
 }
 
 // ---------- графік і статуси ----------
@@ -341,7 +429,28 @@ function row(label, value) {
   return div;
 }
 
-const fetchedText = () => new Date(lastCheck()).toLocaleString('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit' });
+function fetchedText(info = ownInfo()) {
+  const ts = info?.fetched ? Date.parse(info.fetched) : lastCheck();
+  if (!ts) return '';
+  return new Date(ts).toLocaleString('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit' });
+}
+
+function addDtekCheckFact(facts, info) {
+  if (info) return;
+  if (!addr || Number(addr.dsoId) !== 301) return;
+  const div = document.createElement('div');
+  const dt = document.createElement('dt');
+  const dd = document.createElement('dd');
+  dt.textContent = 'Дані за будинком';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'fact-link';
+  btn.textContent = own?.blocked ? 'ДТЕК блокує сервер · Перевірити ↗' : 'Перевірити точний час ↗';
+  btn.onclick = () => openDtekDialog();
+  dd.append(btn);
+  div.append(dt, dd);
+  facts.append(div);
+}
 
 function renderNotice(now) {
   const bar = $('noticeBar'), titleEl = $('noticeTitle'), textEl = $('noticeText'), timeEl = $('noticeTime');
@@ -407,10 +516,11 @@ function renderStatus(now) {
   const eff = effToday(now, info);
   const upd = updatedText();
 
-  // Пріоритет 1: підтверджене індивідуальне відключення за адресою
+  // Пріоритет 1: підтверджене індивідуальне відключення за адресою (від користувача, розширення або ДТЕК)
   if (info?.active && eff) {
     const known = eff.adj.endRaw != null && eff.adj.endRaw > now.mins;
     const wait = known ? Math.round(eff.adj.endRaw - now.mins) : null;
+    const srcNote = info.source === 'ext' ? 'через розширення ДТЕК' : (info.source === 'user' ? 'уточнено вручну' : 'за даними ДТЕК');
     finish('off', 'Світла немає', known ? `Світло з’явиться орієнтовно о ${clock(eff.adj.endRaw)}, через ${dur(wait)}.` : 'Очікуємо відновлення за даними ДТЕК.');
     facts.append(
       row('Причина', (info.reason || 'Відключення').replace(/\s*\(.*\)\s*$/, '')),
@@ -419,8 +529,20 @@ function renderStatus(now) {
     );
     const diff = diffText(eff.adj, now);
     if (diff) facts.append(row('Відносно графіка', diff));
-    facts.append(row('Перевірено', fetchedText()));
+    const chk = fetchedText(info);
+    if (chk) facts.append(row('Перевірено', `${chk} · ${srcNote}`));
     model = { target: known ? eff.adj.endRaw : null, start: eff.adj.s, label: 'до світла' };
+    return;
+  }
+
+  // Пріоритет 1b: користувач або розширення щойно підтвердили, що за адресою світло є
+  if (info && info.active === false && (info.source === 'user' || info.source === 'ext')) {
+    const chk = fetchedText(info);
+    const srcNote = info.source === 'ext' ? 'через розширення ДТЕК' : 'уточнено вручну';
+    finish('on', 'Світло є', isEmergency ? 'За вашою адресою підтверджено світло (в області ще діють аварійні обмеження).' : 'За вашою адресою відключень зараз немає.');
+    facts.append(row('Перевірено', chk ? `${chk} · ${srcNote}` : srcNote));
+    if (upd) facts.append(row('Графік оновлено', upd.replace(/\.\d{4}/, '')));
+    model = { target: null, start: 0, label: '' };
     return;
   }
 
@@ -452,6 +574,7 @@ function renderStatus(now) {
           row('Орієнтир черги', `${s === 0 ? 'з 00:00' : at(s)} — ${reachesEnd ? 'після 24:00' : at(j)}`),
           row('Оператор', `${opMeta.short} · черга ${addr.queue}`),
         );
+        addDtekCheckFact(facts, info);
         if (upd) facts.append(row('Оновлено', upd.replace(/\.\d{4}/, '')));
         model = { target: reachesEnd ? null : j * 30, start: s === 0 ? 0 : s * 30, label: 'орієнтовно за графіком черги' };
         return;
@@ -467,6 +590,7 @@ function renderStatus(now) {
         row('Оператор', `${opMeta.short} · черга ${addr.queue}`),
       );
       if (!reachesEnd) facts.append(row('Наступний слот черги', `з ${at(j)}`));
+      addDtekCheckFact(facts, info);
       if (upd) facts.append(row('Оновлено', upd.replace(/\.\d{4}/, '')));
       model = { target: null, start: 0, label: 'поза плановим графіком' };
       return;
@@ -481,6 +605,7 @@ function renderStatus(now) {
       row('Режим', 'Аварійні / екстрені відключення'),
       row('Оператор', `${opMeta.short} · черга ${addr.queue}`),
     );
+    addDtekCheckFact(facts, info);
     if (upd) facts.append(row('Оновлено', upd.replace(/\.\d{4}/, '')));
     model = { target: null, start: 0, label: 'поза плановим графіком' };
     return;
@@ -501,7 +626,7 @@ function renderStatus(now) {
   const at = (idx) => `${hhmm(idx % SLOTS)} ${dateAt(idx)}${fcMark(idx)}`;
   const reachesEnd = j >= seq.length;
   const diff = diffText(eff.adj, now);
-  const checked = info ? row('Перевірено', fetchedText()) : null;
+  const checked = info ? row('Перевірено', fetchedText(info)) : null;
 
   if (cur === 1) {
     finish('off', 'Світла немає',
@@ -512,6 +637,7 @@ function renderStatus(now) {
       row('Початок', s === 0 ? 'з минулої доби' : at(s)),
       row('Орієнтовне відновлення', reachesEnd ? (tomorrow ? 'після кінця графіка' : 'після 24:00') : `до ${at(j)}`),
     );
+    addDtekCheckFact(facts, info);
     if (upd) facts.append(row('Графік оновлено', upd.replace(/\.\d{4}/, '')));
     model = { target: reachesEnd ? null : j * 30, start: s === 0 ? 0 : s * 30, label: 'до світла' };
     return;
@@ -525,6 +651,7 @@ function renderStatus(now) {
     let e = j; while (e < seq.length && seq[e] === 1) e++;
     facts.append(row('Наступне відключення', at(j)), row('Орієнтовно до', e >= seq.length ? 'після кінця графіка' : at(e)));
   }
+  addDtekCheckFact(facts, info);
   if (checked) facts.append(checked);
   else if (upd) facts.append(row('Графік оновлено', upd.replace(/\.\d{4}/, '')));
   model = { target: reachesEnd ? null : j * 30, start: s === 0 ? 0 : s * 30, label: 'до відключення' };
@@ -1220,11 +1347,213 @@ $('dlgSave').onclick = () => {
   showToast(`Збережено · черга ${sel.queue}`);
 };
 
+// ---------- перевірка на сайті ДТЕК (ручна + міст для розширення) ----------
+const dtekDlg = $('dtekDlg');
+
+function fullAddressText(p = addr) {
+  if (!p) return '';
+  const parts = [];
+  if (p.city?.value && p.city.value !== 'ДТЕК ДнЕМ' && p.city.value !== 'ЦЕК') parts.push(p.city.value);
+  if (p.street?.value && p.street.value !== `Черга ${p.queue}`) parts.push(p.street.value);
+  if (p.house?.value) parts.push(p.house.value);
+  return parts.join(', ');
+}
+
+function setDtekModalState(isOff) {
+  dtekModalActive = isOff;
+  $('dtekStateOff').setAttribute('aria-selected', String(isOff));
+  $('dtekStateOn').setAttribute('aria-selected', String(!isOff));
+  $('dtekOffFields').hidden = !isOff;
+  $('dtekReasonWrap').hidden = !isOff;
+}
+
+function updateExtUI() {
+  $('extBadge').hidden = !extReady;
+  $('dtekOpenBtn').textContent = extReady ? 'Автоперевірка в ДТЕК ↗' : 'Відкрити в ДТЕК ↗';
+  if (extReady) {
+    $('dtekHint').innerHTML = 'Розширення підключено: натисни <b>«Автоперевірка в ДТЕК»</b> — воно відкриє сайт, підставить обрану адресу і поверне точний час відновлення прямо сюди.';
+  }
+}
+
+function openDtekDialog() {
+  if (!addr) {
+    showToast('Спершу обери адресу або чергу');
+    openAddrDialog(null);
+    return;
+  }
+  const addrTxt = fullAddressText(addr);
+  $('dtekAddrTitle').textContent = addrTxt || placeShortLabel(addr);
+  const op = OPERATORS[addr.dsoId]?.short || 'ДТЕК ДнЕМ';
+  $('dtekAddrMeta').textContent = `${op} · черга ${addr.queue}`;
+  $('dtekPasteIn').value = '';
+  $('dtekPreview').hidden = true;
+
+  const cur = getManualOwn(addr);
+  setDtekModalState(cur ? cur.active : true);
+  const extractTime = (s) => (/^(\d{1,2}):(\d{2})/.exec(s || '') ? `${pad(+RegExp.$1)}:${RegExp.$2}` : '');
+  $('dtekStartIn').value = extractTime(cur?.start);
+  $('dtekEndIn').value = extractTime(cur?.end);
+  $('dtekReasonIn').value = cur?.reason || '';
+  $('dtekClearBtn').hidden = !cur;
+  updateExtUI();
+  dtekDlg.showModal();
+}
+
+function applyDtekResult(payload, source = 'ext') {
+  if (!payload || typeof payload.active !== 'boolean') return false;
+  const targetPlace = (payload.placeId && places.find((p) => makePlaceId(p) === payload.placeId))
+    || (payload.queue && places.find((p) => p.queue === payload.queue))
+    || addr;
+  if (!targetPlace) return false;
+  const pid = makePlaceId(targetPlace);
+  manualOwn[pid] = {
+    active: payload.active,
+    reason: String(payload.reason || '').trim(),
+    start: String(payload.start || '').trim(),
+    end: String(payload.end || '').trim(),
+    queue: String(payload.queue || targetPlace.queue || ''),
+    dtek_updated: String(payload.dtek_updated || ''),
+    fetched: payload.fetched || new Date().toISOString(),
+    source,
+  };
+  saveJSON(MANUAL_OWN_KEY, manualOwn);
+  if (addr && makePlaceId(addr) !== pid) setActivePlace(targetPlace);
+  day = 0;
+  render();
+  if (dtekDlg.open) dtekDlg.close();
+  showToast(payload.active && payload.end ? `Оновлено · світло до ${short(payload.end)}` : (payload.active ? 'Оновлено · світла немає' : 'Оновлено · світло є'));
+  return true;
+}
+
+function consumeDtekHash() {
+  const m = /[#&]dtek=([^&]+)/.exec(location.hash || '');
+  if (!m) return;
+  try {
+    const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = b64 + '==='.slice((b64.length + 3) % 4);
+    const jsonStr = decodeURIComponent(escape(atob(padded)));
+    const payload = JSON.parse(jsonStr);
+    applyDtekResult(payload, payload.source || 'ext');
+  } catch { /* некоректний хеш */ }
+  history.replaceState(null, '', location.pathname + location.search);
+}
+
+$('dtekBtn').onclick = () => openDtekDialog();
+$('dtekClose').onclick = () => dtekDlg.close();
+$('dtekCancelBtn').onclick = () => dtekDlg.close();
+$('dtekStateOff').onclick = () => setDtekModalState(true);
+$('dtekStateOn').onclick = () => setDtekModalState(false);
+dtekDlg.addEventListener('click', (e) => { if (e.target === dtekDlg) dtekDlg.close(); });
+
+$('dtekCopyAddr').onclick = async () => {
+  const txt = fullAddressText(addr);
+  if (!txt) return showToast('Немає повної адреси для копіювання');
+  try { await navigator.clipboard.writeText(txt); showToast('Адресу скопійовано'); } catch { showToast('Не вдалося скопіювати'); }
+};
+
+$('dtekOpenBtn').onclick = async () => {
+  const txt = fullAddressText(addr);
+  if (txt) { try { await navigator.clipboard.writeText(txt); } catch { /* ігноруємо */ } }
+  if (extReady && addr) {
+    window.postMessage({
+      type: 'MOYE_SVITLO_CHECK_DTEK',
+      payload: {
+        placeId: makePlaceId(addr),
+        city: addr.city?.value || '',
+        street: addr.street?.value || '',
+        house: addr.house?.value || '',
+        queue: addr.queue || '',
+        dsoId: Number(addr.dsoId || 301),
+        returnUrl: location.origin + location.pathname,
+      },
+    }, '*');
+    showToast('Відкриваю ДТЕК та підставляю адресу…');
+    return;
+  }
+  window.open(DTEK_URL, '_blank', 'noopener');
+  showToast(txt ? 'Адресу скопійовано — перевір у ДТЕК' : 'Відкрито сайт ДТЕК');
+};
+
+$('dtekPasteIn').addEventListener('input', () => {
+  const prev = $('dtekPreview');
+  const raw = $('dtekPasteIn').value;
+  if (!raw.trim()) { prev.hidden = true; return; }
+  const parsed = parseDtekText(raw);
+  if (!parsed) {
+    prev.hidden = false;
+    prev.className = 'dtek-preview warn';
+    prev.textContent = 'Не знайдено часу чи причини — вкажи час нижче вручну.';
+    return;
+  }
+  setDtekModalState(parsed.active);
+  const tOnly = (s) => (/^(\d{1,2}):(\d{2})/.exec(s || '') ? `${pad(+RegExp.$1)}:${RegExp.$2}` : '');
+  if (parsed.start) $('dtekStartIn').value = tOnly(parsed.start);
+  if (parsed.end) $('dtekEndIn').value = tOnly(parsed.end);
+  if (parsed.reason) $('dtekReasonIn').value = parsed.reason;
+  prev.hidden = false;
+  prev.className = 'dtek-preview';
+  prev.textContent = parsed.active
+    ? `Розпізнано: ${parsed.reason}${parsed.start ? ` · з ${short(parsed.start)}` : ''}${parsed.end ? ` · до ${short(parsed.end)}` : ''}`
+    : 'Розпізнано: світло є (відключень немає)';
+});
+
+$('dtekSaveBtn').onclick = () => {
+  if (!addr) return;
+  const now = kyivNow();
+  const toFull = (hhmmStr, rollIfPast) => {
+    if (!/^\d{2}:\d{2}$/.test(hhmmStr || '')) return '';
+    const [h, m] = hhmmStr.split(':').map(Number);
+    const dKey = rollIfPast && (h * 60 + m) < now.mins - 60 ? addDays(now.key, 1) : now.key;
+    return `${pad(h)}:${pad(m)} ${ddmm(dKey)}.${dKey.slice(0, 4)}`;
+  };
+  const payload = dtekModalActive
+    ? {
+        placeId: makePlaceId(addr),
+        active: true,
+        reason: $('dtekReasonIn').value.trim() || 'Відключення (з ДТЕК)',
+        start: toFull($('dtekStartIn').value, false),
+        end: toFull($('dtekEndIn').value, true),
+        queue: addr.queue,
+        fetched: new Date().toISOString(),
+      }
+    : {
+        placeId: makePlaceId(addr),
+        active: false,
+        reason: '',
+        start: '',
+        end: '',
+        queue: addr.queue,
+        fetched: new Date().toISOString(),
+      };
+  applyDtekResult(payload, 'user');
+};
+
+$('dtekClearBtn').onclick = () => {
+  if (!addr) return;
+  delete manualOwn[makePlaceId(addr)];
+  saveJSON(MANUAL_OWN_KEY, manualOwn);
+  dtekDlg.close();
+  render();
+  showToast('Ручний час скинуто');
+};
+
+window.addEventListener('message', (event) => {
+  if (event.source !== window || !event.data || typeof event.data !== 'object') return;
+  if (event.data.type === 'MOYE_SVITLO_EXT_READY') {
+    extReady = true;
+    updateExtUI();
+  } else if (event.data.type === 'MOYE_SVITLO_DTEK_RESULT') {
+    applyDtekResult(event.data.payload, 'ext');
+  }
+});
+window.addEventListener('hashchange', consumeDtekHash);
+
 // ---------- запуск ----------
+consumeDtekHash();
 render();
 loadSchedule().then(freshen);
-setInterval(() => { if (!document.hidden && !dlg.open && !queuesDlg.open) render(); }, 30000);
-setInterval(() => { if (!document.hidden && !dlg.open && !queuesDlg.open) loadSchedule().then(freshen); }, 3 * 60 * 1000);
+setInterval(() => { if (!document.hidden && !dlg.open && !queuesDlg.open && !dtekDlg.open) render(); }, 30000);
+setInterval(() => { if (!document.hidden && !dlg.open && !queuesDlg.open && !dtekDlg.open) loadSchedule().then(freshen); }, 3 * 60 * 1000);
 window.addEventListener('online', () => loadSchedule().then(freshen));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); loadSchedule().then(freshen); } });
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});

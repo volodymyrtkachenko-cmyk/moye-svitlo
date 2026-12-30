@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "Моє світло — Синхронізація з ДТЕК",
+  "version": "1.0.0",
+  "description": "Помічник для застосунку «Моє світло»: підставляє обрану адресу на dtek-dnem.com.ua і повертає точний час відновлення назад у додаток.",
+  "permissions": ["storage", "tabs"],
+  "host_permissions": [
+    "https://www.dtek-dnem.com.ua/*",
+    "https://moye-svitlo.vercel.app/*",
+    "https://volodymyrtkachenko-cmyk.github.io/*",
+    "http://localhost/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://moye-svitlo.vercel.app/*",
+        "https://volodymyrtkachenko-cmyk.github.io/moye-svitlo/*",
+        "http://localhost/*"
+      ],
+      "js": ["content-app.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://www.dtek-dnem.com.ua/ua/shutdowns*"],
+      "js": ["content-dtek.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

@@ -17,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=14">
+<link rel="stylesheet" href="style.css?v=15">
 </head>
 <body data-state="none">
 <main class="app">
@@ -85,6 +85,7 @@
       <p class="ranges" id="ranges"></p>
       <div class="windows" id="windows" hidden></div>
       <div class="sched-actions">
+        <button class="act-btn dtek-btn" id="dtekBtn" type="button" aria-haspopup="dialog">Перевірити в ДТЕК</button>
         <button class="act-btn" id="allQueuesBtn" type="button" aria-haspopup="dialog">Усі черги</button>
         <button class="act-btn" id="shareBtn" type="button">Поділитися</button>
         <button class="act-btn" id="notifyBtn" type="button" aria-pressed="false">Сповіщення</button>
@@ -172,6 +173,79 @@
   </div>
 </dialog>
 
-<script type="module" src="app.js?v=14"></script>
+<dialog id="dtekDlg" aria-labelledby="dtekDlgTitle">
+  <div class="dlg">
+    <div class="dlg-head">
+      <div>
+        <h2 id="dtekDlgTitle">Перевірити в ДТЕК</h2>
+        <p class="dlg-sub">Точний час відновлення для обраного будинку</p>
+      </div>
+      <button class="icon-close" id="dtekClose" type="button" aria-label="Закрити">×</button>
+    </div>
+
+    <div class="ext-badge" id="extBadge" hidden>✓ Розширення активне — автозаповнення та автооновлення</div>
+
+    <div class="dtek-addr-card">
+      <div>
+        <strong id="dtekAddrTitle">Адресу не обрано</strong>
+        <small id="dtekAddrMeta"></small>
+      </div>
+      <button class="btn" id="dtekCopyAddr" type="button">Копіювати</button>
+    </div>
+
+    <div class="dtek-open-row">
+      <button class="btn primary" id="dtekOpenBtn" type="button">Відкрити в ДТЕК ↗</button>
+    </div>
+    <p class="dtek-hint" id="dtekHint">
+      Звичайний сайт через безпеку браузера не може сам заповнювати форму на іншому сайті.
+      Натисни <b>«Відкрити в ДТЕК»</b> (адреса скопіюється автоматично), перевір будинок — і встав текст жовтого блоку або час нижче.
+      На ПК можна встановити розширення з папки <b>extension/</b> репозиторію для повного автозаповнення й автооновлення.
+    </p>
+
+    <div class="dtek-divider">Оновити інформацію в додатку</div>
+
+    <div class="field">
+      <label for="dtekPasteIn">Встав текст із жовтого блоку ДТЕК</label>
+      <textarea id="dtekPasteIn" placeholder="Наприклад: Екстрене відключення. Час початку: 19:05 30.12.2026. Орієнтовний час відновлення: до 23:30 30.12.2026"></textarea>
+    </div>
+    <div class="dtek-preview" id="dtekPreview" hidden></div>
+
+    <div class="seg seg-sm" id="dtekStateTabs" role="tablist" aria-label="Стан світла за адресою">
+      <button type="button" role="tab" id="dtekStateOff" aria-selected="true">Світла немає</button>
+      <button type="button" role="tab" id="dtekStateOn" aria-selected="false">Світло є</button>
+    </div>
+
+    <div class="dtek-grid" id="dtekOffFields">
+      <div class="field">
+        <label for="dtekStartIn">Початок (HH:MM)</label>
+        <input id="dtekStartIn" type="time">
+      </div>
+      <div class="field">
+        <label for="dtekEndIn">Відновлення до (HH:MM)</label>
+        <input id="dtekEndIn" type="time">
+      </div>
+    </div>
+
+    <div class="field" id="dtekReasonWrap">
+      <label for="dtekReasonIn">Причина</label>
+      <input id="dtekReasonIn" list="dtekReasonList" placeholder="Екстрене відключення" autocomplete="off">
+      <datalist id="dtekReasonList">
+        <option value="Екстрене відключення">
+        <option value="Аварійне відключення">
+        <option value="Стабілізаційне відключення">
+        <option value="Планові ремонтні роботи">
+      </datalist>
+    </div>
+
+    <div class="btns">
+      <button class="btn danger" id="dtekClearBtn" type="button" hidden>Скинути</button>
+      <span class="spacer"></span>
+      <button class="btn" id="dtekCancelBtn" type="button">Скасувати</button>
+      <button class="btn primary" id="dtekSaveBtn" type="button">Зберегти час</button>
+    </div>
+  </div>
+</dialog>
+
+<script type="module" src="app.js?v=15"></script>
 </body>
 </html>
