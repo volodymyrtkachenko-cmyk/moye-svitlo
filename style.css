@@ -146,6 +146,9 @@ body[data-soon="1"][data-state="off"] .bulb .glass{fill:#2a2118}
 .cdw b{display:block;font-size:clamp(42px,13.5vw,70px);line-height:1.02;font-weight:800;letter-spacing:-.035em;color:var(--accent);text-shadow:0 0 32px var(--glow);min-height:1.04em}
 .lead{margin:8px 0 0;font-size:15.5px;font-weight:500;color:rgba(244,245,247,.9);max-width:30em}
 
+.ask{display:flex;gap:10px;justify-content:center;width:100%;max-width:480px;margin-top:16px}
+.ask .act-btn{flex:1;max-width:230px;min-height:46px;font-size:15px}
+.ask[hidden]{display:none}
 .facts{width:100%;max-width:480px;margin:18px 0 0;display:grid;gap:9px;text-align:left}
 .facts div{display:flex;justify-content:space-between;align-items:baseline;gap:16px;padding-top:9px;border-top:1px solid var(--line)}
 .facts dt{color:var(--muted);font-size:13.5px;flex:none}

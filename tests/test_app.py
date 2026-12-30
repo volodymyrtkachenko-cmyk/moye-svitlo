@@ -286,6 +286,22 @@ class TestEmergencyAndMirror(unittest.TestCase):
         self.assertEqual(merged["dayMeta"]["2026-12-30"], "reference_gpv")
         self.assertNotIn("2026-12-31", merged["days"])
 
+    def test_fetch_address_backs_off_while_blocked(self):
+        import datetime as dt
+        import tempfile
+        from scripts import fetch_address
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "address.json"
+            with patch.object(fetch_address, "OUT", out):
+                late, early = dt.datetime(2026, 12, 30, 21, 16), dt.datetime(2026, 12, 30, 21, 2)
+                self.assertFalse(fetch_address.skip_while_blocked(late))
+                out.write_text('{"active": false}', "utf-8")
+                self.assertFalse(fetch_address.skip_while_blocked(late))
+                out.write_text('{"active": false, "blocked": true}', "utf-8")
+                self.assertTrue(fetch_address.skip_while_blocked(late))
+                self.assertFalse(fetch_address.skip_while_blocked(early))
+
     def test_fetch_address_exits_zero_on_waf_block(self):
         from scripts import fetch_address
 

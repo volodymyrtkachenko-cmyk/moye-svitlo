@@ -310,15 +310,42 @@ const FC_METHODS = {
 function fcRun(method, key, queue) {
   return FC_METHODS[method]((k) => unpack(hist?.days?.[addDays(key, -k)]?.[queue]));
 }
-function fcScore(method, key, queue) {
-  let hit = 0, n = 0, days = 0;
-  for (let k = 2; k <= 21 && days < 7; k++) {
-    const d = addDays(key, -k), a = unpack(hist?.days?.[d]?.[queue]), p = a && fcRun(method, d, queue);
-    if (!p) continue;
-    for (let i = 0; i < SLOTS; i++) { n++; if (a[i] === p[i]) hit++; }
-    days++;
+// Частка вгаданих годин окремо «без світла» і «зі світлом», усереднена: 50% = монетка.
+// Проста точність тут обманює: у спокійні дні «світло є завжди» набирає 80%, нічого не вгадавши.
+const FC_DAYS = 4;       // за скільки останніх днів перевіряємо метод (по всіх чергах)
+const FC_MIN = 0.7;      // нижче цього погодинний прогноз не показуємо
+function fcScore(method, key) {
+  const c = [[0, 0], [0, 0]];
+  for (let k = 1; k <= FC_DAYS; k++) {
+    const d = addDays(key, -k);
+    for (const q of Object.keys(hist?.days?.[d] || {})) {
+      const a = unpack(hist.days[d][q]), p = a && fcRun(method, d, q);
+      if (!p) continue;
+      for (let i = 0; i < SLOTS; i++) { const t = c[a[i] === 1 ? 1 : 0]; t[1]++; if (a[i] === p[i]) t[0]++; }
+    }
   }
-  return n ? { acc: hit / n, days } : null;
+  return c[0][1] >= 50 && c[1][1] >= 50 ? (c[0][0] / c[0][1] + c[1][0] / c[1][1]) / 2 : null;
+}
+let bestCache = null;
+function fcBest(key) {
+  const sig = `${key}:${hist?.updated || ''}:${Object.keys(hist?.days || {}).length}`;
+  if (bestCache?.sig === sig) return bestCache.v;
+  let v = null;
+  for (const method of Object.keys(FC_METHODS)) {
+    const score = fcScore(method, key);
+    if (score != null && (!v || score > v.score)) v = { method, score };
+  }
+  bestCache = { sig, v };
+  return v;
+}
+// Скільки годин на добу черга була без світла за останній тиждень (факт, не прогноз)
+function pastRange(key, queue) {
+  const h = [];
+  for (let k = 1; k <= 7; k++) {
+    const a = unpack(hist?.days?.[addDays(key, -k)]?.[queue]);
+    if (a) h.push(a.reduce((x, y) => x + y, 0) / 2);
+  }
+  return h.length >= 3 ? { min: Math.min(...h), max: Math.max(...h), days: h.length } : null;
 }
 function fcUnsure(key, q) {
   const w = [7, 14, 21].map((k) => unpack(hist?.days?.[addDays(key, -k)]?.[q])).filter(Boolean);
@@ -345,12 +372,11 @@ function fcReliability() {
 function forecast(key, dsoId = addr?.dsoId, queue = addr?.queue) {
   if (!queue) return null;
   if (Number(dsoId) === 301 && hist?.days) {
-    const week = fcRun('week', key, queue);
-    if (week) {
-      let method = 'week', score = fcScore('week', key, queue);
-      const vote = fcRun('vote', key, queue), vs = vote && fcScore('vote', key, queue);
-      if (vote && vs && vs.days >= 3 && (!score || vs.acc > score.acc + 0.01)) { method = 'vote'; score = vs; }
-      return { data: method === 'vote' ? vote : week, method, score, unsure: fcUnsure(key, queue) };
+    const best = fcBest(key);
+    if (best) {
+      if (best.score < FC_MIN) return null;   // прогноз зараз не вгадує, тому не вигадуємо години
+      const data = fcRun(best.method, key, queue);
+      if (data) return { data, method: best.method, score: best.score, unsure: fcUnsure(key, queue) };
     }
   }
   // Для ЦЕК (або якщо немає історії) використовуємо тижневий ймовірний графік YASNO
@@ -381,7 +407,9 @@ function effToday(now, info, place = addr) {
   if (info.active) {
     const s = rel(info.start) ?? now.mins;
     const endRaw = rel(info.end);
-    const e = endRaw != null && endRaw > now.mins ? endRaw : now.mins + 30;
+    // Час відновлення невідомий: не обіцяємо світло раніше, ніж закінчиться планове відключення
+    const planned = sch.find(([x, y]) => now.mins >= x && now.mins < y);
+    const e = endRaw != null && endRaw > now.mins ? endRaw : Math.max(now.mins + 30, planned ? planned[1] : 0);
     for (const [x, y] of sch) if (x < e && y > s) for (let i = x / 30; i < y / 30; i++) data[i] = 0;
     for (let i = 0; i < SLOTS; i++) { const c = i * 30 + 15; if (c >= s && c < e) data[i] = 1; }
     let best = null, bo = 0;
@@ -500,6 +528,32 @@ function renderSavedBar(now) {
   bar.append(addBtn);
 }
 
+// Коли графік не діє, про світло вдома знає лише людина: питаємо в один дотик
+function renderAsk(now) {
+  const box = $('ask'), info = ownInfo();
+  const mine = info?.source === 'user' || info?.source === 'ext';
+  box.replaceChildren();
+  box.hidden = !addr || !(mine || (!info && dayStatus(now.key, addr.dsoId) === 'EmergencyShutdowns'));
+  if (box.hidden) return;
+  const add = (text, active) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'act-btn'; b.textContent = text;
+    b.onclick = () => markLight(active);
+    box.append(b);
+  };
+  if (!mine) { add('У мене світло є', false); add('У мене немає', true); }
+  else if (info.active) add('Світло дали', false);
+  else add('Світло зникло', true);
+}
+function markLight(off) {
+  const now = kyivNow();
+  applyDtekResult({
+    placeId: makePlaceId(addr), active: off, queue: addr.queue,
+    reason: off ? 'Позначено вручну' : '',
+    start: off ? `${clock(now.mins)} ${ddmm(now.key)}.${now.key.slice(0, 4)}` : '', end: '',
+  }, 'user');
+}
+
 function renderStatus(now) {
   const facts = $('facts'); facts.replaceChildren(); model = null;
   const text = $('stateText'), lead = $('lead');
@@ -521,17 +575,18 @@ function renderStatus(now) {
     const known = eff.adj.endRaw != null && eff.adj.endRaw > now.mins;
     const wait = known ? Math.round(eff.adj.endRaw - now.mins) : null;
     const srcNote = info.source === 'ext' ? 'через розширення ДТЕК' : (info.source === 'user' ? 'уточнено вручну' : 'за даними ДТЕК');
-    finish('off', 'Світла немає', known ? `Світло з’явиться орієнтовно о ${clock(eff.adj.endRaw)}, через ${dur(wait)}.` : 'Очікуємо відновлення за даними ДТЕК.');
+    finish('off', 'Світла немає', known ? `Світло з’явиться орієнтовно о ${clock(eff.adj.endRaw)}, через ${dur(wait)}.` : (info.source === 'user' ? 'Час відновлення невідомий. Коли дадуть світло, познач це тут.' : 'Очікуємо відновлення за даними ДТЕК.'));
     facts.append(
       row('Причина', (info.reason || 'Відключення').replace(/\s*\(.*\)\s*$/, '')),
       row('Початок', short(info.start) || '—'),
       row('Орієнтовне відновлення', info.end ? `до ${short(info.end)}` : 'невідомо'),
     );
     const diff = diffText(eff.adj, now);
-    if (diff) facts.append(row('Відносно графіка', diff));
+    if (diff && !isEmergency) facts.append(row('Відносно графіка', diff));
     const chk = fetchedText(info);
     if (chk) facts.append(row('Перевірено', `${chk} · ${srcNote}`));
-    model = { target: known ? eff.adj.endRaw : null, start: eff.adj.s, label: 'до світла' };
+    model = known ? { target: eff.adj.endRaw, start: eff.adj.s, label: 'до світла' }
+      : { target: null, since: eff.adj.s, note: 'без світла вже' };
     return;
   }
 
@@ -542,7 +597,7 @@ function renderStatus(now) {
     finish('on', 'Світло є', isEmergency ? 'За вашою адресою підтверджено світло (в області ще діють аварійні обмеження).' : 'За вашою адресою відключень зараз немає.');
     facts.append(row('Перевірено', chk ? `${chk} · ${srcNote}` : srcNote));
     if (upd) facts.append(row('Графік оновлено', upd.replace(/\.\d{4}/, '')));
-    model = { target: null, start: 0, label: '' };
+    model = { target: null, note: chk ? `підтверджено о ${chk}` : 'підтверджено' };
     return;
   }
 
@@ -576,7 +631,7 @@ function renderStatus(now) {
         );
         addDtekCheckFact(facts, info);
         if (upd) facts.append(row('Оновлено', upd.replace(/\.\d{4}/, '')));
-        model = { target: reachesEnd ? null : j * 30, start: s === 0 ? 0 : s * 30, label: 'орієнтовно за графіком черги' };
+        model = { target: null, note: 'графік зараз не діє' };
         return;
       }
 
@@ -592,7 +647,7 @@ function renderStatus(now) {
       if (!reachesEnd) facts.append(row('Наступний слот черги', `з ${at(j)}`));
       addDtekCheckFact(facts, info);
       if (upd) facts.append(row('Оновлено', upd.replace(/\.\d{4}/, '')));
-      model = { target: null, start: 0, label: 'поза плановим графіком' };
+      model = { target: null, note: 'графік зараз не діє' };
       return;
     }
 
@@ -607,7 +662,7 @@ function renderStatus(now) {
     );
     addDtekCheckFact(facts, info);
     if (upd) facts.append(row('Оновлено', upd.replace(/\.\d{4}/, '')));
-    model = { target: null, start: 0, label: 'поза плановим графіком' };
+    model = { target: null, note: 'графік зараз не діє' };
     return;
   }
 
@@ -700,11 +755,15 @@ function tick() {
     if (!addr) {
       label.textContent = '';
       cd.textContent = '';
+    } else if (model?.since != null) {
+      const n = kyivNow();
+      label.textContent = model.note;
+      cd.textContent = hms(Math.max(0, n.mins * 60 + new Date().getSeconds() - Math.round(model.since * 60)));
     } else if (document.body.dataset.state === 'emergency') {
-      label.textContent = model?.label || 'поза плановим графіком';
-      cd.textContent = '!';
+      label.textContent = model?.note || 'графік зараз не діє';
+      cd.textContent = '?';
     } else {
-      label.textContent = model ? 'без змін до кінця графіка' : '';
+      label.textContent = model ? model.note || 'без змін до кінця графіка' : '';
       cd.textContent = model ? '✓' : (document.body.dataset.state === 'off' ? '…' : '');
     }
     if (prog) prog.setAttribute('stroke-dasharray', '0 100');
@@ -742,7 +801,8 @@ function showSlotDetail(slotIdx, data, fc, now) {
 
 function renderWindows(data, fc, now) {
   const box = $('windows');
-  if (!addr || !data) { box.hidden = true; return; }
+  // Під час екстрених відключень вікна зі світлом з графіка нічого не гарантують
+  if (!addr || !data || (day === 0 && dayStatus(now.key, addr.dsoId) === 'EmergencyShutdowns')) { box.hidden = true; return; }
   const offSlots = data.reduce((a, v) => a + (v === 1 ? 1 : 0), 0);
   const onSlots = SLOTS - offSlots;
   const startSlot = day === 0 ? Math.min(SLOTS - 1, Math.floor(now.mins / 30)) : 0;
@@ -835,7 +895,20 @@ function renderSched(now) {
     return;
   }
   if (!data) {
-    r.innerHTML = `<span class="none">${day ? 'Графік на завтра ще не опубліковано, а для прогнозу бракує історії.' : 'Погодинний графік на сьогодні відсутній.'}</span>`;
+    const best = day === 1 && Number(addr.dsoId) === 301 ? fcBest(key) : null;
+    const none = document.createElement('span'); none.className = 'none';
+    none.textContent = !day ? 'Погодинний графік на сьогодні відсутній.'
+      : st === 'EmergencyShutdowns' ? 'На завтра графіка немає: діють екстрені відключення.'
+        : best ? 'Графіка на завтра ще немає, а по годинах його зараз не вгадати.'
+          : 'Графік на завтра ще не опубліковано, а для прогнозу бракує історії.';
+    r.append(none);
+    if (best) {
+      const past = pastRange(key, addr.queue);
+      const note = document.createElement('span'); note.className = 'fcnote';
+      note.textContent = `Графік перестав повторюватися щотижня: за останні ${FC_DAYS} дні прогноз вгадував ~${Math.round(best.score * 100)}% годин (50% це монетка). Повернеться сам, щойно знову почне вгадувати.` +
+        (past ? ` За минулі ${past.days} днів у твоїй черзі було від ${fmtHours(past.min).replace(' год', '')} до ${fmtHours(past.max)} без світла на добу.` : '');
+      r.append(note);
+    }
     renderWindows(null, null, now);
     return;
   }
@@ -851,10 +924,10 @@ function renderSched(now) {
       off.map(([x, y]) => `${hhmm(x)}–${y === SLOTS ? '24:00' : hhmm(y)}`).join(', ');
   }
   if (fcData) {
-    const sc = fc.score, rel = fcReliability(), unsureH = (fc.unsure || []).filter(Boolean).length / 2;
+    const rel = fcReliability(), unsureH = (fc.unsure || []).filter(Boolean).length / 2;
     const note = document.createElement('span'); note.className = 'fcnote';
     note.textContent = `Офіційного графіка на завтра ще немає. Це прогноз: ${FC_TEXT[fc.method](key)}.` +
-      (sc ? ` Для вашої черги такий прогноз збігався зі справжнім графіком на ${Math.round(sc.acc * 100)}% (за ${sc.days} ${sc.days === 1 ? 'день' : 'днів'}).` : '') +
+      (fc.score ? ` За останні ${FC_DAYS} дні він вгадував ~${Math.round(fc.score * 100)}% годин.` : '') +
       (unsureH && rel ? ` Жовтим позначено ${fmtHours(unsureH)}, де минулі тижні розходяться: там точність ~${Math.round(rel.split * 100)}%, решта ~${Math.round(rel.agree * 100)}%.` : '');
     r.append(note);
   }
@@ -891,6 +964,7 @@ function render() {
   renderSavedBar(now);
   renderNotice(now);
   renderStatus(now);
+  renderAsk(now);
   renderRing(now);
   renderSched(now);
   renderChrome();
@@ -977,8 +1051,8 @@ function renderAllQueues() {
   $('queuesSummary').textContent = st === 'EmergencyShutdowns'
     ? (hasAnyQueueData
         ? 'Діють екстрені відключення — показано орієнтовні графіки черг.'
-        : `${op.short} тимчасово не віддає погодинний графік під час екстрених відключень.${day === 0 ? ' Переглянь «Завтра» для тижневого шаблону.' : ''}`)
-    : (day === 1 && !hasAnyQueueData ? 'Офіційного графіка на завтра ще немає — показано прогноз.' : 'Натисни на чергу, щоб переглянути або зберегти її.');
+        : `${op.short} тимчасово не віддає погодинний графік під час екстрених відключень.`)
+    : (day === 1 && !hasAnyQueueData ? (queues.some((q) => forecast(key, queuesDso, q)) ? 'Офіційного графіка на завтра ще немає — показано прогноз.' : 'Графіка на завтра ще немає, а по годинах його зараз не вгадати.') : 'Натисни на чергу, щоб переглянути або зберегти її.');
 
   const list = $('queuesList');
   list.replaceChildren();
@@ -1406,14 +1480,16 @@ function applyDtekResult(payload, source = 'ext') {
     || addr;
   if (!targetPlace) return false;
   const pid = makePlaceId(targetPlace);
+  const time = (t) => (dtekMs(String(t || '').trim()) == null ? '' : String(t).trim());
+  const ts = Date.parse(payload.fetched);   // час із майбутнього не дав би запису застаріти
+  const end = time(payload.end);
   manualOwn[pid] = {
     active: payload.active,
-    reason: String(payload.reason || '').trim(),
-    start: String(payload.start || '').trim(),
-    end: String(payload.end || '').trim(),
-    queue: String(payload.queue || targetPlace.queue || ''),
-    dtek_updated: String(payload.dtek_updated || ''),
-    fetched: payload.fetched || new Date().toISOString(),
+    reason: String(payload.reason || '').trim().slice(0, 120),
+    start: time(payload.start),
+    end,
+    queue: String(payload.queue || targetPlace.queue || '').slice(0, 5),
+    fetched: new Date(ts > 0 && ts < Date.now() ? ts : Date.now()).toISOString(),
     source,
   };
   saveJSON(MANUAL_OWN_KEY, manualOwn);
@@ -1421,7 +1497,7 @@ function applyDtekResult(payload, source = 'ext') {
   day = 0;
   render();
   if (dtekDlg.open) dtekDlg.close();
-  showToast(payload.active && payload.end ? `Оновлено · світло до ${short(payload.end)}` : (payload.active ? 'Оновлено · світла немає' : 'Оновлено · світло є'));
+  showToast(payload.active && end ? `Оновлено · світла немає до ${short(end)}` : (payload.active ? 'Оновлено · світла немає' : 'Оновлено · світло є'));
   return true;
 }
 
@@ -1433,7 +1509,7 @@ function consumeDtekHash() {
     const padded = b64 + '==='.slice((b64.length + 3) % 4);
     const jsonStr = decodeURIComponent(escape(atob(padded)));
     const payload = JSON.parse(jsonStr);
-    applyDtekResult(payload, payload.source || 'ext');
+    applyDtekResult(payload, 'ext');
   } catch { /* некоректний хеш */ }
   history.replaceState(null, '', location.pathname + location.search);
 }

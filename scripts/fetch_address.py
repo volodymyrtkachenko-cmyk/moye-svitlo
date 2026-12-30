@@ -91,11 +91,23 @@ async def fetch(city: str, street: str) -> tuple[dict | None, str, bool]:
             await browser.close()
 
 
+def skip_while_blocked(now: dt.datetime) -> bool:
+    """Поки сайт нас не пускає, не стукаємо щочверть години: одна спроба на початку години."""
+    try:
+        blocked = bool(json.loads(OUT.read_text("utf-8")).get("blocked"))
+    except (OSError, ValueError, AttributeError):
+        return False
+    return blocked and now.minute >= 15
+
+
 def main() -> int:
     city, street, house = (os.environ.get(k, "").strip() for k in ("DTEK_CITY", "DTEK_STREET", "DTEK_HOUSE"))
     if not (city and street and house):
         print("Задай DTEK_CITY, DTEK_STREET, DTEK_HOUSE", file=sys.stderr)
         return 2
+    if skip_while_blocked(dt.datetime.now(KYIV)):
+        print("::notice::ДТЕК блокує запити з GitHub: перевіряємо раз на годину, цей запуск пропущено.")
+        return 0
     try:
         home, updated, blocked = asyncio.run(fetch(city, street))
     except Exception as e:  # noqa: BLE001

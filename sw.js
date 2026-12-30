@@ -1,9 +1,9 @@
-const CACHE = 'moye-svitlo-v15';
+const CACHE = 'moye-svitlo-v16';
 const SHELL = [
   './',
   'index.html',
-  'style.css?v=15',
-  'app.js?v=15',
+  'style.css?v=16',
+  'app.js?v=16',
   'manifest.webmanifest',
   'icon.svg',
   'icon-192.png',
