@@ -31,11 +31,20 @@ def main() -> int:
     for key, queues in days.items():
         if dt.date.fromisoformat(key) > today:
             continue  # майбутні дні можуть ще змінитися
-        if statuses and statuses.get(key) not in (None, "ScheduleApplies"):
+        status = statuses.get(key)
+        if statuses and status not in (None, "ScheduleApplies", "EmergencyShutdowns"):
             continue
         packed = {q: "".join(str(int(x)) for x in slots) for q, slots in queues.items()
                   if isinstance(slots, list) and len(slots) == 48}
-        if packed and hist["days"].get(key) != packed:
+        if not packed:
+            continue
+        has_outage = any("1" in bits for bits in packed.values())
+        existing = hist["days"].get(key) or {}
+        existing_has_outage = any("1" in bits for bits in existing.values()) if isinstance(existing, dict) else False
+        # Ніколи не перезаписуємо непорожній день порожніми нулями під час аварійних обмежень
+        if not has_outage and (status == "EmergencyShutdowns" or existing_has_outage):
+            continue
+        if hist["days"].get(key) != packed:
             hist["days"][key] = packed
             changed = True
     cut = (today - dt.timedelta(days=KEEP_DAYS)).isoformat()

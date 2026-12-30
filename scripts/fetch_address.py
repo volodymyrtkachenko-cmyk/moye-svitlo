@@ -62,7 +62,7 @@ def extract(html: str, name: str):
     return obj
 
 
-async def fetch(city: str, street: str) -> tuple[dict, str]:
+async def fetch(city: str, street: str) -> tuple[dict | None, str, bool]:
     from playwright.async_api import async_playwright
 
     async with async_playwright() as p:
@@ -72,23 +72,21 @@ async def fetch(city: str, street: str) -> tuple[dict, str]:
             "(KHTML, like Gecko) Chrome/131.0 Safari/537.36"))
         page = await ctx.new_page()
         try:
-            last = "невідома помилка"
-            for attempt in range(3):
-                await page.goto(URL, wait_until="networkidle", timeout=60_000)
-                try:
-                    await page.wait_for_selector('meta[name="csrf-token"]', state="attached", timeout=30_000)
-                except Exception:  # noqa: BLE001
-                    last = "сторінка без csrf-токена (ймовірно, захист від ботів)"
-                    await page.wait_for_timeout(5_000)
-                    continue
-                html = await page.content()
-                res = await page.evaluate(JS_HOME, {"city": city, "street": street})
-                if res.get("home"):
-                    fact = extract(html, "fact") or {}
-                    return res["home"], fact.get("update", "")
-                last = res.get("err") or "порожня відповідь"
-                await page.wait_for_timeout(5_000)
-            raise RuntimeError(last)
+            await page.goto(URL, wait_until="domcontentloaded", timeout=45_000)
+            await page.wait_for_timeout(2_000)
+            initial_html = await page.content()
+            if "_Incapsula_Resource" in initial_html or "Error 15" in initial_html or "Request unsuccessful" in initial_html:
+                return None, "WAF/геоблок (Incapsula Error 15)", True
+            try:
+                await page.wait_for_selector('meta[name="csrf-token"]', state="attached", timeout=15_000)
+            except Exception:  # noqa: BLE001
+                return None, "сторінка без csrf-токена (WAF/геоблок)", True
+            html = await page.content()
+            res = await page.evaluate(JS_HOME, {"city": city, "street": street})
+            if res.get("home"):
+                fact = extract(html, "fact") or {}
+                return res["home"], fact.get("update", ""), False
+            raise RuntimeError(res.get("err") or "порожня відповідь")
         finally:
             await browser.close()
 
@@ -99,10 +97,22 @@ def main() -> int:
         print("Задай DTEK_CITY, DTEK_STREET, DTEK_HOUSE", file=sys.stderr)
         return 2
     try:
-        home, updated = asyncio.run(fetch(city, street))
+        home, updated, blocked = asyncio.run(fetch(city, street))
     except Exception as e:  # noqa: BLE001
-        print("Не вдалося отримати дані ДТЕК:", e, file=sys.stderr)
-        return 1
+        print(f"::warning::Не вдалося отримати дані ДТЕК: {e}", file=sys.stderr)
+        return 0
+    if blocked or home is None:
+        print("::warning::Сайт ДТЕК тимчасово блокує запити з IP GitHub Actions (WAF/геоблок). Залишаємо попередні дані.")
+        if OUT.exists():
+            try:
+                old = json.loads(OUT.read_text("utf-8"))
+                if not old.get("blocked"):
+                    old["blocked"] = True
+                    old["blocked_at"] = dt.datetime.now(KYIV).isoformat(timespec="minutes")
+                    OUT.write_text(json.dumps(old, ensure_ascii=False, indent=1) + "\n", "utf-8")
+            except Exception:  # noqa: BLE001
+                pass
+        return 0
 
     houses = (home.get("data") or {})
     want = norm_house(house)

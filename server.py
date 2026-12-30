@@ -29,6 +29,7 @@ if str(ROOT_DIR) not in sys.path:
 from scripts.fetch_dtek import OPERATORS, fetch_yasno_schedule  # noqa: E402
 
 YASNO_BASE = "https://app.yasno.ua/api/blackout-service/public/shutdowns"
+REMOTE_API_FALLBACK = "https://moye-svitlo.vercel.app"
 REGION_ID = 3
 DEFAULT_CITY_ID = 6
 DEFAULT_CITY_NAME = "м. Дніпро"
@@ -215,6 +216,24 @@ def yasno_get_json(path: str, params: dict | None = None, timeout: float = 10.0)
     return 502, None
 
 
+def remote_api_get_json(api_path: str, params: dict | None = None, timeout: float = 10.0) -> tuple[int, object]:
+    url = f"{REMOTE_API_FALLBACK}{api_path}"
+    if params:
+        qs = urllib.parse.urlencode(params)
+        url = f"{url}?{qs}"
+    req = urllib.request.Request(
+        url,
+        headers={"Accept": "application/json", "User-Agent": "MoyeSvitloLocalFallback/2.1"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        return err.code, None
+    except Exception:
+        return 502, None
+
+
 def get_schedule_data() -> dict:
     cached = CACHE.get("schedule")
     if cached is not None:
@@ -344,6 +363,7 @@ def get_streets_data(
             targets.append((303, cid, qv))
 
     dedup: dict[tuple[int, int], dict] = {}
+    saw_403 = False
     if targets:
         with ThreadPoolExecutor(max_workers=min(6, len(targets))) as pool:
             tasks = [
@@ -362,6 +382,9 @@ def get_streets_data(
                 try:
                     status, rows = fut.result()
                 except Exception:
+                    continue
+                if status == 403:
+                    saw_403 = True
                     continue
                 if status != 200 or not isinstance(rows, list):
                     continue
@@ -383,6 +406,22 @@ def get_streets_data(
                             "dsoShort": meta["short"],
                             "dsoName": meta["name"],
                         }
+
+    if not dedup and saw_403:
+        st, payload = remote_api_get_json(
+            "/api/streets",
+            {
+                "cityId": city_id,
+                "q": raw_query,
+                "dso": dso_filter,
+                "cityIds301": ",".join(str(x) for x in ids301),
+                "cityIds303": ",".join(str(x) for x in ids303),
+            },
+        )
+        if st == 200 and isinstance(payload, dict) and isinstance(payload.get("items"), list):
+            items = payload["items"]
+            CACHE.set(cache_key, items, TTL_LOOKUP)
+            return items
 
     stripped_cf = strip_street_prefixes(raw_query).translate(LOOKALIKES).casefold()
 
@@ -415,6 +454,7 @@ def get_houses_data(city_id: int, dso_id: int, street_id: int, raw_query: str) -
             candidates.append(head_q)
 
     items: list[dict] = []
+    saw_403 = False
     for q in candidates:
         status, rows = yasno_get_json(
             "/addresses/v2/houses",
@@ -426,6 +466,9 @@ def get_houses_data(city_id: int, dso_id: int, street_id: int, raw_query: str) -
                 "query": q,
             },
         )
+        if status == 403:
+            saw_403 = True
+            break
         if status == 200 and isinstance(rows, list) and rows:
             items = [
                 {"id": int(r["id"]), "value": str(r["value"]).strip()}
@@ -433,6 +476,14 @@ def get_houses_data(city_id: int, dso_id: int, street_id: int, raw_query: str) -
                 if isinstance(r, dict) and "id" in r and "value" in r
             ]
             break
+
+    if not items and saw_403:
+        st, payload = remote_api_get_json(
+            "/api/houses",
+            {"cityId": city_id, "dsoId": dso_id, "streetId": street_id, "q": raw_query},
+        )
+        if st == 200 and isinstance(payload, dict) and isinstance(payload.get("items"), list):
+            items = payload["items"]
 
     items.sort(key=natural_house_key)
     CACHE.set(cache_key, items, TTL_LOOKUP)
@@ -455,6 +506,15 @@ def get_group_data(city_id: int, dso_id: int, street_id: int, house_id: int) -> 
             "houseId": house_id,
         },
     )
+    if status == 403:
+        st, payload = remote_api_get_json(
+            "/api/group",
+            {"cityId": city_id, "dsoId": dso_id, "streetId": street_id, "houseId": house_id},
+        )
+        if st == 200 and isinstance(payload, dict):
+            CACHE.set(cache_key, payload, TTL_GROUP)
+            return payload
+
     meta = OPERATORS.get(dso_id, {"id": dso_id, "short": f"DSO {dso_id}", "name": f"ОСР {dso_id}"})
     if status == 404 or not isinstance(data, dict) or data.get("group") is None or data.get("subgroup") is None:
         res = {

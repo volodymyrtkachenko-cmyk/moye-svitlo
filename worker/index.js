@@ -1,10 +1,31 @@
 const YASNO_BASE = 'https://app.yasno.ua/api/blackout-service/public/shutdowns';
+const DTEK_MIRROR_URLS = [
+  { url: 'https://raw.githubusercontent.com/uapowerguardkit/outage-data-ua/main/data/dnipro.json', name: 'uapowerguardkit/outage-data-ua' },
+  { url: 'https://raw.githubusercontent.com/cr1ma/dnipro-outages/main/data/dnipro.json', name: 'cr1ma/dnipro-outages' },
+];
 const DTEK_NOTICE_URL = 'https://raw.githubusercontent.com/mrkaktuz/outages-data/data/dtek-dnem.json';
 const REGION_ID = 3;
 
 const OPERATORS = {
   301: { id: 301, name: 'АТ «ДТЕК Дніпровські електромережі»', short: 'ДТЕК ДнЕМ' },
   303: { id: 303, name: 'ПрАТ «ПЕЕМ «ЦЕК»', short: 'ЦЕК' },
+};
+
+const STATUS_PRIORITY = {
+  EmergencyShutdowns: 4,
+  ScheduleApplies: 3,
+  NoOutages: 2,
+  WaitingForSchedule: 1,
+};
+
+const MIRROR_CELL = {
+  yes: [0, 0],
+  no: [1, 1],
+  first: [1, 0],
+  second: [0, 1],
+  maybe: [0, 0],
+  mfirst: [0, 0],
+  msecond: [0, 0],
 };
 
 const LOOKALIKES = {
@@ -49,8 +70,44 @@ function jsonResponse(payload, status = 200, maxAge = 0) {
 }
 
 async function fetchJson(url) {
-  const resp = await fetch(url, { headers: { Accept: 'application/json', 'User-Agent': 'MoyeSvitloWorker/1.0' } });
+  const resp = await fetch(url, { headers: { Accept: 'application/json', 'User-Agent': 'MoyeSvitloWorker/1.1' } });
   return { status: resp.status, data: resp.ok ? await resp.json() : null };
+}
+
+function kyivDateKey(d = new Date()) {
+  const parts = {};
+  for (const pt of new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Kyiv',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(d)) {
+    parts[pt.type] = pt.value;
+  }
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+function formatKyivDateTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const parts = {};
+  for (const pt of new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Kyiv',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(d)) {
+    parts[pt.type] = pt.value;
+  }
+  return `${parts.day}.${parts.month}.${parts.year} ${parts.hour}:${parts.minute}`;
+}
+
+function hasAnyOutage(dayQueues) {
+  return Boolean(dayQueues && Object.values(dayQueues).some((arr) => Array.isArray(arr) && arr.some((v) => v === 1)));
 }
 
 function slotsTo48(slots, val = 1) {
@@ -64,9 +121,24 @@ function slotsTo48(slots, val = 1) {
   return out;
 }
 
+function pickStatus(cur, cand) {
+  if (!cand) return cur;
+  if (!cur) return cand;
+  return (STATUS_PRIORITY[cand] || 0) >= (STATUS_PRIORITY[cur] || 0) ? cand : cur;
+}
+
+function sortQueues(queues) {
+  return [...queues].sort((a, b) => {
+    const [a1, a2 = '0'] = a.split('.');
+    const [b1, b2 = '0'] = b.split('.');
+    return Number(a1) - Number(b1) || Number(a2) - Number(b2);
+  });
+}
+
 function normalizeOperator(dsoId, planned, probable) {
   const meta = OPERATORS[dsoId];
   const days = {};
+  const dayMeta = {};
   const statuses = {};
   const queues = new Set();
   let latest = 0;
@@ -78,10 +150,13 @@ function normalizeOperator(dsoId, planned, probable) {
       const b = p[k];
       if (!b?.date) continue;
       const dk = String(b.date).slice(0, 10);
-      if (b.status) statuses[dk] = b.status;
-      if (b.status !== 'WaitingForSchedule' || (b.slots && b.slots.length)) {
+      if (b.status) statuses[dk] = pickStatus(statuses[dk], b.status);
+      const slots = Array.isArray(b.slots) ? b.slots : [];
+      const hasDefinite = slots.some((s) => s?.type === 'Definite');
+      if (b.status === 'ScheduleApplies' || b.status === 'NoOutages' || hasDefinite) {
         days[dk] = days[dk] || {};
-        days[dk][q] = slotsTo48(b.slots, 1);
+        days[dk][q] = slotsTo48(slots, 1);
+        dayMeta[dk] = 'yasno';
       }
     }
   }
@@ -94,30 +169,52 @@ function normalizeOperator(dsoId, planned, probable) {
     for (let wd = 0; wd < 7; wd++) prob[q][String(wd)] = slotsTo48(g?.slots?.[String(wd)], 2);
   }
 
-  const sortedQueues = [...queues].sort((a, b) => {
-    const [a1, a2 = '0'] = a.split('.');
-    const [b1, b2 = '0'] = b.split('.');
-    return Number(a1) - Number(b1) || Number(a2) - Number(b2);
-  });
+  const updated = latest ? formatKyivDateTime(new Date(latest).toISOString()) : '';
+  return { id: meta.id, name: meta.name, short: meta.short, queues: sortQueues(queues), updated, days, dayMeta, statuses, probable: prob };
+}
 
+async function fetchDtekMirror() {
+  let days = {};
+  let notice = null;
   let updated = '';
-  if (latest) {
-    const parts = {};
-    for (const pt of new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'Europe/Kyiv',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    }).formatToParts(new Date(latest))) {
-      parts[pt.type] = pt.value;
+  for (const src of DTEK_MIRROR_URLS) {
+    try {
+      const r = await fetchJson(src.url);
+      if (r.status !== 200 || !r.data) continue;
+      const factData = r.data.fact?.data || {};
+      const parsedDays = {};
+      for (const [ts, groups] of Object.entries(factData)) {
+        const dk = kyivDateKey(new Date(Number(ts) * 1000));
+        const out = {};
+        for (const [gk, cells] of Object.entries(groups || {})) {
+          const slots = [];
+          for (let h = 1; h <= 24; h++) {
+            const p = MIRROR_CELL[cells?.[String(h)] || 'yes'] || [0, 0];
+            slots.push(p[0], p[1]);
+          }
+          out[gk.replace(/^GPV/, '')] = slots;
+        }
+        if (hasAnyOutage(out)) parsedDays[dk] = out;
+      }
+      if (!Object.keys(days).length && Object.keys(parsedDays).length) {
+        days = parsedDays;
+        updated = formatKyivDateTime(r.data.lastUpdated) || '';
+      }
+      if (!notice && r.data.attention?.text) {
+        notice = {
+          text: String(r.data.attention.text).trim(),
+          fetchedAt: String(r.data.lastUpdated || ''),
+          sourceUpdatedAt: formatKyivDateTime(r.data.lastUpdated) || '',
+          sourceUrl: 'https://www.dtek-dnem.com.ua/ua/shutdowns',
+          attribution: src.name,
+        };
+      }
+      if (Object.keys(days).length && notice) break;
+    } catch {
+      /* try next mirror */
     }
-    updated = `${parts.day}.${parts.month}.${parts.year} ${parts.hour}:${parts.minute}`;
   }
-
-  return { id: meta.id, name: meta.name, short: meta.short, queues: sortedQueues, updated, days, statuses, probable: prob };
+  return Object.keys(days).length || notice ? { days, notice, updated } : null;
 }
 
 export default {
@@ -138,19 +235,31 @@ export default {
 
     let response;
     if (path === '/api/schedule') {
-      const [p301, prob301, p303, prob303, noticeRes] = await Promise.all([
-        fetchJson(`${YASNO_BASE}/regions/${REGION_ID}/dsos/301/planned-outages`),
+      const [p301, prob301, p303, prob303, mirror, noticeRes] = await Promise.all([
+        fetchJson(`${YASNO_BASE}/regions/${REGION_ID}/dsos/301/planned-outages`).catch(() => ({ data: null })),
         fetchJson(`${YASNO_BASE}/probable-outages?regionId=${REGION_ID}&dsoId=301`).catch(() => ({ data: null })),
         fetchJson(`${YASNO_BASE}/regions/${REGION_ID}/dsos/303/planned-outages`).catch(() => ({ data: null })),
         fetchJson(`${YASNO_BASE}/probable-outages?regionId=${REGION_ID}&dsoId=303`).catch(() => ({ data: null })),
+        fetchDtekMirror(),
         fetchJson(DTEK_NOTICE_URL).catch(() => ({ data: null })),
       ]);
-      const op301 = normalizeOperator(301, p301.data, prob301.data);
+      const op301 = normalizeOperator(301, p301?.data, prob301?.data);
+      if (mirror?.days) {
+        for (const [dk, dq] of Object.entries(mirror.days)) {
+          if (!op301.days[dk] || !Object.keys(op301.days[dk]).length) {
+            op301.days[dk] = dq;
+            op301.dayMeta[dk] = op301.statuses[dk] === 'EmergencyShutdowns' ? 'reference_gpv' : 'mirror_fact';
+            op301.queues = sortQueues(new Set([...op301.queues, ...Object.keys(dq)]));
+          }
+        }
+        if (!op301.updated && mirror.updated) op301.updated = mirror.updated;
+      }
       const operators = { 301: op301 };
-      if (p303?.data) operators['303'] = normalizeOperator(303, p303.data, prob303.data);
+      if (p303?.data || prob303?.data) operators['303'] = normalizeOperator(303, p303?.data, prob303?.data);
       const n = noticeRes?.data?.notice;
-      const dtek_notice = n?.text ? { text: n.text, fetchedAt: n.fetchedAt || '', sourceUpdatedAt: noticeRes.data?.status?.sourceUpdatedAt || '' } : null;
-      response = jsonResponse({ source: YASNO_BASE, mode: 'live', dtek_updated: op301.updated, dtek_notice, days: op301.days, statuses: op301.statuses, probable: op301.probable, operators }, 200, 120);
+      const nFresh = n?.fetchedAt && (Date.now() - Date.parse(n.fetchedAt) <= 36 * 3600 * 1000);
+      const dtek_notice = mirror?.notice || (n?.text && nFresh ? { text: n.text, fetchedAt: n.fetchedAt || '', sourceUpdatedAt: noticeRes.data?.status?.sourceUpdatedAt || '' } : null);
+      response = jsonResponse({ source: YASNO_BASE, mode: p301?.data ? 'live' : 'mirror', dtek_updated: op301.updated, dtek_notice, days: op301.days, dayMeta: op301.dayMeta, statuses: op301.statuses, probable: op301.probable, operators }, 200, 120);
     } else if (path === '/api/cities') {
       const q = norm(sp.get('q')) || 'Дніп';
       const r = await fetchJson(`${YASNO_BASE}/addresses/v2/cities?${new URLSearchParams({ regionId: '3', dsoId: '301', query: q })}`);

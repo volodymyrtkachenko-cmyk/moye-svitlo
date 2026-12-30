@@ -226,5 +226,80 @@ class TestOblastCatalogAndServer(unittest.TestCase):
             srv.server_close()
 
 
+class TestEmergencyAndMirror(unittest.TestCase):
+    def test_emergency_shutdowns_does_not_emit_fake_zeros(self):
+        planned_raw = {
+            "18.1": {
+                "today": {
+                    "date": "2026-12-30T00:00:00+02:00",
+                    "status": "EmergencyShutdowns",
+                    "slots": [{"start": 0, "end": 1440, "type": "NotPlanned"}],
+                },
+                "tomorrow": {
+                    "date": "2026-12-31T00:00:00+02:00",
+                    "status": "EmergencyShutdowns",
+                    "slots": [{"start": 0, "end": 1440, "type": "NotPlanned"}],
+                },
+                "updatedOn": "2026-12-30T05:57:00+00:00",
+            }
+        }
+        res = fetch_dtek.normalize_yasno_operator(301, planned_raw, None)
+        self.assertEqual(res["statuses"]["2026-12-30"], "EmergencyShutdowns")
+        self.assertEqual(res["statuses"]["2026-12-31"], "EmergencyShutdowns")
+        self.assertNotIn("2026-12-30", res["days"])
+        self.assertNotIn("2026-12-31", res["days"])
+
+    def test_mirror_fact_merge_marks_reference_gpv(self):
+        raw_mirror = {
+            "lastUpdated": "2026-12-30T13:31:25.477Z",
+            "attention": {"text": "Екстрені відключення. Плановий графік не діє."},
+            "fact": {
+                "data": {
+                    "1798581600": {
+                        "GPV18.1": {
+                            **{str(h): "yes" for h in range(1, 25)},
+                            "11": "second",
+                            "12": "no", "13": "no", "14": "no", "15": "no", "16": "no",
+                            "20": "no", "21": "no", "22": "no", "23": "no",
+                        }
+                    }
+                }
+            },
+        }
+        mirror = fetch_dtek.parse_mirror_dnipro(raw_mirror, "uapowerguardkit/outage-data-ua")
+        self.assertIsNotNone(mirror)
+        self.assertIn("2026-12-30", mirror["days"])
+        self.assertEqual(mirror["days"]["2026-12-30"]["18.1"][21:32], [1] * 11)
+        self.assertEqual(mirror["days"]["2026-12-30"]["18.1"][38:46], [1] * 8)
+        self.assertIn("Екстрені відключення", mirror["notice"]["text"])
+
+        op = {
+            "id": 301,
+            "queues": ["18.1"],
+            "updated": "30.12.2026 07:57",
+            "days": {},
+            "dayMeta": {},
+            "statuses": {"2026-12-30": "EmergencyShutdowns", "2026-12-31": "EmergencyShutdowns"},
+            "probable": {},
+        }
+        merged = fetch_dtek.merge_mirror_and_preserve(op, mirror, today_key="2026-12-30")
+        self.assertEqual(merged["dayMeta"]["2026-12-30"], "reference_gpv")
+        self.assertNotIn("2026-12-31", merged["days"])
+
+    def test_fetch_address_exits_zero_on_waf_block(self):
+        from scripts import fetch_address
+
+        async def fake_blocked(_c, _s):
+            return None, "WAF/геоблок (Incapsula Error 15)", True
+
+        with (
+            patch.dict("os.environ", {"DTEK_CITY": "a", "DTEK_STREET": "b", "DTEK_HOUSE": "1"}),
+            patch.object(fetch_address, "fetch", side_effect=fake_blocked),
+            patch.object(fetch_address, "OUT", ROOT / "tests" / "_nonexistent_addr.json"),
+        ):
+            rc = fetch_address.main()
+        self.assertEqual(rc, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -3,75 +3,117 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Моє світло</title>
-<meta name="description" content="Чи є світло за вашою адресою і коли воно з'явиться: графік відключень ДТЕК Дніпровські електромережі.">
+<title>Моє світло — графіки відключень ДТЕК та ЦЕК (Дніпро та область)</title>
+<meta name="description" content="Актуальні графіки відключень світла ДТЕК Дніпровські електромережі та ЦЕК для м. Дніпро, Підгороднього та всієї Дніпропетровської області: живий статус, екстрені відключення, прогноз на завтра.">
 <meta name="theme-color" content="#0b0c0e">
 <meta name="color-scheme" content="dark">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Світло">
+<meta name="apple-mobile-web-app-title" content="Моє світло">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=13">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=14">
 </head>
 <body data-state="none">
 <main class="app">
 
   <header class="top">
-    <div class="brand">⚡ Моє світло</div>
+    <div class="brand" aria-label="Моє світло">
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z" fill="currentColor"/></svg>
+      <span>Моє світло</span>
+    </div>
     <button class="addr" id="addrBtn" type="button" aria-haspopup="dialog">
       <span class="addr-text" id="addrText">Додати адресу</span>
       <span class="addr-queue" id="queueTag" hidden></span>
     </button>
   </header>
 
-  <div class="cols">
-  <section class="scene" id="status" aria-live="polite">
-    <div class="ring">
-      <svg id="ring" viewBox="0 0 240 240" aria-hidden="true"></svg>
-      <svg class="bulb" id="bulb" viewBox="0 0 100 130" aria-hidden="true">
-        <defs>
-          <radialGradient id="gl" cx="50%" cy="38%" r="62%">
-            <stop offset="0" stop-color="#fffbe0"/><stop offset=".55" stop-color="#ffd54a"/><stop offset="1" stop-color="#ff9f1a"/>
-          </radialGradient>
-        </defs>
-        <path class="glass" d="M50 5C26 5 12 23 12 44c0 15 8 23 15 33 4 6 5 11 5 19h36c0-8 1-13 5-19 7-10 15-18 15-33C88 23 74 5 50 5Z"/>
-        <path class="fil" d="M41 96V72l5-12 4 13 4-13 5 12v24"/>
-        <path class="shine" d="M22 42c0-12 8-22 19-27"/>
-        <rect class="base" x="32" y="98" width="36" height="7" rx="2.5"/>
-        <rect class="base" x="32" y="107" width="36" height="7" rx="2.5"/>
-        <path class="base" d="M36 116h28l-5 9H41Z"/>
-      </svg>
-    </div>
-    <div class="state"><i class="dot"></i><span id="stateText">Завантаження…</span></div>
-    <div class="cdw"><small id="cdLabel"></small><b id="cd"></b></div>
-    <p class="lead" id="lead"></p>
-    <dl class="facts" id="facts"></dl>
-  </section>
+  <nav class="saved-bar" id="savedBar" aria-label="Збережені адреси" hidden></nav>
 
-  <section class="card sched" id="sched">
-    <div class="seg" id="days" role="tablist"></div>
-    <div class="bar" id="bar" role="img" aria-label="Графік доби"></div>
-    <div class="scale" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
-    <div class="legend"><span><i class="sw on"></i>Світло є</span><span><i class="sw off"></i>Світла немає</span><span class="maybe-l"><i class="sw maybe"></i>Можливо</span></div>
-    <p class="ranges" id="ranges"></p>
-  </section>
+  <div class="notice-bar" id="noticeBar" role="alert" hidden>
+    <svg class="notice-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3L2 20h20L12 3zm0 5.5v5.5m0 3h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div class="notice-body">
+      <strong id="noticeTitle">Офіційне повідомлення ДТЕК</strong>
+      <span id="noticeText"></span>
+    </div>
+    <span class="notice-time" id="noticeTime"></span>
+  </div>
+
+  <div class="cols">
+    <section class="scene" id="status" aria-live="polite">
+      <div class="ring">
+        <svg id="ring" viewBox="0 0 240 240" aria-hidden="true"></svg>
+        <svg class="bulb" id="bulb" viewBox="0 0 100 130" aria-hidden="true">
+          <defs>
+            <radialGradient id="gl" cx="50%" cy="38%" r="62%">
+              <stop offset="0" stop-color="#fffbe0"/><stop offset=".55" stop-color="#ffd54a"/><stop offset="1" stop-color="#ff9f1a"/>
+            </radialGradient>
+            <radialGradient id="gl-em" cx="50%" cy="40%" r="60%">
+              <stop offset="0" stop-color="#fde68a"/><stop offset=".55" stop-color="#f59e0b"/><stop offset="1" stop-color="#92400e"/>
+            </radialGradient>
+          </defs>
+          <path class="glass" d="M50 5C26 5 12 23 12 44c0 15 8 23 15 33 4 6 5 11 5 19h36c0-8 1-13 5-19 7-10 15-18 15-33C88 23 74 5 50 5Z"/>
+          <path class="fil" d="M41 96V72l5-12 4 13 4-13 5 12v24"/>
+          <path class="shine" d="M22 42c0-12 8-22 19-27"/>
+          <rect class="base" x="32" y="98" width="36" height="7" rx="2.5"/>
+          <rect class="base" x="32" y="107" width="36" height="7" rx="2.5"/>
+          <path class="base" d="M36 116h28l-5 9H41Z"/>
+        </svg>
+      </div>
+      <h1 class="state"><i class="dot" aria-hidden="true"></i><span id="stateText">Завантаження…</span></h1>
+      <div class="cdw"><small id="cdLabel"></small><b id="cd"></b></div>
+      <p class="lead" id="lead"></p>
+      <dl class="facts" id="facts"></dl>
+    </section>
+
+    <section class="card sched" id="sched" aria-label="Графік відключень">
+      <div class="seg" id="days" role="tablist"></div>
+      <div class="regime-note" id="regimeNote" hidden></div>
+      <div class="bar" id="bar" role="group" aria-label="Погодинний графік доби"></div>
+      <div class="scale" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+      <div class="slot-info" id="slotInfo" aria-live="polite"></div>
+      <div class="legend">
+        <span><i class="sw on"></i>Світло є</span>
+        <span><i class="sw off"></i>Світла немає</span>
+        <span class="maybe-l"><i class="sw maybe"></i>Нестійкий слот</span>
+      </div>
+      <p class="ranges" id="ranges"></p>
+      <div class="windows" id="windows" hidden></div>
+      <div class="sched-actions">
+        <button class="act-btn" id="allQueuesBtn" type="button" aria-haspopup="dialog">Усі черги</button>
+        <button class="act-btn" id="shareBtn" type="button">Поділитися</button>
+        <button class="act-btn" id="notifyBtn" type="button" aria-pressed="false">Сповіщення</button>
+      </div>
+    </section>
   </div>
 
   <footer class="foot">
     <span id="updated"></span>
-    <button class="link" id="refresh" type="button">Оновити</button>
+    <div class="foot-actions">
+      <button class="link" id="refresh" type="button">Оновити</button>
+    </div>
   </footer>
 </main>
 
-<dialog id="dlg">
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<dialog id="dlg" aria-labelledby="dlgTitle">
   <form class="dlg" id="addrForm" method="dialog" autocomplete="off">
-    <h2>Адреса</h2>
+    <div class="dlg-head">
+      <h2 id="dlgTitle">Адреса або черга</h2>
+      <button class="icon-close" id="dlgClose" type="button" aria-label="Закрити">×</button>
+    </div>
+
+    <div class="quick-cities" id="quickCities" aria-label="Швидкий вибір міста"></div>
+
     <div class="field">
-      <label for="cityIn">Населений пункт</label>
-      <input id="cityIn" placeholder="м. Дніпро" autocomplete="off" spellcheck="false">
+      <label for="cityIn">Населений пункт (уся область)</label>
+      <input id="cityIn" placeholder="м. Дніпро, м. Підгороднє…" autocomplete="off" spellcheck="false">
       <ul class="sugg" id="cityList" role="listbox" hidden></ul>
     </div>
     <div class="field">
@@ -81,18 +123,55 @@
     </div>
     <div class="field">
       <label for="houseIn">Будинок</label>
-      <input id="houseIn" placeholder="Номер" autocomplete="off" spellcheck="false" disabled>
+      <input id="houseIn" placeholder="Номер будинку" autocomplete="off" spellcheck="false" disabled>
       <ul class="sugg" id="houseList" role="listbox" hidden></ul>
     </div>
+
+    <details class="manual-box" id="manualBox">
+      <summary id="manualToggle">Знаю свою чергу / будинку немає у списку</summary>
+      <div class="manual-body">
+        <div class="seg seg-sm" id="manualDsoTabs" role="tablist" aria-label="Оператор">
+          <button type="button" role="tab" data-dso="301" id="manualDso301" aria-selected="true">ДТЕК ДнЕМ (1.1–18.1)</button>
+          <button type="button" role="tab" data-dso="303" id="manualDso303" aria-selected="false">ЦЕК (1.1–6.2)</button>
+        </div>
+        <div class="queue-grid" id="manualQueueGrid" role="group" aria-label="Вибір черги"></div>
+      </div>
+    </details>
+
+    <div class="field">
+      <label for="placeLabel">Назва (необов’язково)</label>
+      <input id="placeLabel" placeholder="Наприклад: Дім, Офіс, Батьки" maxlength="24" autocomplete="off">
+    </div>
+
     <p class="msg" id="dlgMsg" role="status"></p>
     <div class="btns">
-      <button class="btn ghost" value="cancel" id="dlgCancel">Скасувати</button>
+      <button class="btn danger" id="dlgDelete" type="button" hidden>Видалити</button>
+      <span class="spacer"></span>
+      <button class="btn ghost" value="cancel" id="dlgCancel" type="button">Скасувати</button>
       <button class="btn primary" id="dlgSave" type="button" disabled>Зберегти</button>
     </div>
-    <p class="legal">Адреса зберігається лише в цьому браузері. Неофіційний застосунок, не пов'язаний з ДТЕК.</p>
+    <p class="legal">Адреси зберігаються лише у вашому браузері. Неофіційний застосунок для ДТЕК ДнЕМ і ЦЕК.</p>
   </form>
 </dialog>
 
-<script type="module" src="app.js?v=13"></script>
+<dialog class="sheet queues-dlg" id="queuesDlg" aria-labelledby="queuesDlgTitle">
+  <div class="dlg">
+    <div class="dlg-head">
+      <div>
+        <h2 id="queuesDlgTitle">Усі черги</h2>
+        <p class="dlg-sub" id="queuesDlgSub"></p>
+      </div>
+      <button class="icon-close" id="queuesClose" type="button" aria-label="Закрити">×</button>
+    </div>
+    <div class="seg seg-sm" id="queuesDsoTabs" role="tablist" aria-label="Оператор">
+      <button type="button" role="tab" data-dso="301" id="queuesDso301" aria-selected="true">ДТЕК ДнЕМ</button>
+      <button type="button" role="tab" data-dso="303" id="queuesDso303" aria-selected="false">ЦЕК</button>
+    </div>
+    <div class="queues-summary" id="queuesSummary"></div>
+    <div class="queues-list" id="queuesList"></div>
+  </div>
+</dialog>
+
+<script type="module" src="app.js?v=14"></script>
 </body>
 </html>
